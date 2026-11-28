@@ -55,6 +55,7 @@ PRNGKey = jax.Array
 Float = jt.Float
 
 from . import memory_efficient_attention
+from tabfm.src import model_dimensions
 
 
 
@@ -2373,6 +2374,27 @@ class TabFM(nnx.Module):
       rngs: Any,
       dtype: DType = jnp.bfloat16,
   ):
+    model_dimensions.validate_positive_dimensions(
+        embed_dim=embed_dim,
+        max_classes=max_classes,
+        col_num_blocks=col_num_blocks,
+        col_nhead=col_nhead,
+        col_num_inds=col_num_inds,
+        row_num_blocks=row_num_blocks,
+        row_nhead=row_nhead,
+        row_num_cls=row_num_cls,
+        icl_num_blocks=icl_num_blocks,
+        icl_nhead=icl_nhead,
+        ff_factor=ff_factor,
+    )
+    if feature_group:
+      model_dimensions.validate_positive_dimensions(
+          feature_group_size=feature_group_size
+      )
+    if use_fourier_features:
+      model_dimensions.validate_positive_dimensions(
+          fourier_features_num_frequencies=fourier_features_num_frequencies
+      )
     super().__init__()
     self.max_classes = max_classes
     self.embed_dim = embed_dim
