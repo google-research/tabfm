@@ -8,6 +8,7 @@ py_library(
         "model.py",
     ],
     deps = [
+        "//tabfm/src:model_dimensions",
         ":memory_efficient_attention",
         "@pip//absl_py",
         "@pip//chex",
