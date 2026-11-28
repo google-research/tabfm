@@ -240,6 +240,7 @@ def load(
     icl_attention_impl: str = "flash",
     dtype: Any = jnp.bfloat16,
     use_cache: bool = True,
+    revision: Optional[str] = None,
 ) -> "TabFM_HF":
   """Loads the TabFM v1.0.0 JAX model with pre-trained weights.
 
@@ -257,10 +258,16 @@ def load(
     icl_attention_impl: Attention impl for ICL layers.
     dtype: JAX compute dtype.
     use_cache: Reuse a process-wide cached model for identical settings.
+    revision: Hugging Face branch, tag or commit SHA for remote weights.
+      Use a commit SHA for reproducibility. None uses the default revision.
+      Not applicable to a local checkpoint_path.
 
   Returns:
     The restored TabFM_HF model.
   """
+  if checkpoint_path is not None and revision is not None:
+    raise ValueError("revision is only supported for remote checkpoints.")
+
   cache_key = (
       model_type,
       checkpoint_path,
@@ -269,6 +276,7 @@ def load(
       row_attention_impl,
       icl_attention_impl,
       str(dtype),
+      revision,
   )
   if use_cache:
     _LOAD_CACHE_LOCK.acquire()
@@ -278,6 +286,7 @@ def load(
 
     result = TabFM_HF.from_pretrained(
         HF_REPO_ID if checkpoint_path is None else checkpoint_path,
+        revision=revision,
         model_type=model_type,
         step=step,
         col_attention_impl=col_attention_impl,
