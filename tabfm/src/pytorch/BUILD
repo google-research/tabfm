@@ -6,6 +6,7 @@ py_library(
     name = "model",
     srcs = ["model.py"],
     deps = [
+        "//tabfm/src:model_dimensions",
         "@pip//torch",
     ],
 )

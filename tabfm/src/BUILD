@@ -3,6 +3,11 @@ load("@rules_python//python:defs.bzl", "py_library", "py_test")
 package(default_visibility = ["//tabfm:__subpackages__"])
 
 py_library(
+    name = "model_dimensions",
+    srcs = ["model_dimensions.py"],
+)
+
+py_library(
     name = "classifier_and_regressor",
     srcs = ["classifier_and_regressor.py"],
     visibility = ["//tabfm:__subpackages__"],
