@@ -113,6 +113,7 @@ def load(
     device: Optional[str] = None,
     dtype: Any = torch.bfloat16,
     use_cache: bool = True,
+    revision: Optional[str] = None,
 ) -> "TabFM_HF":
   """Loads the PyTorch TabFM v1.0.0 model with pre-trained weights.
 
@@ -132,6 +133,9 @@ def load(
     dtype: Compute dtype to cast the model to after loading. Defaults to
       bfloat16; pass None to keep the float32 weights.
     use_cache: Reuse a process-wide cached model for identical settings.
+    revision: Hugging Face branch, tag or commit SHA for remote weights.
+      Use a commit SHA for reproducibility. None uses the default revision.
+      Not applicable to a local checkpoint_path.
 
   Returns:
     An eval-mode TabFM_HF model with pre-trained weights loaded.
@@ -142,7 +146,10 @@ def load(
         "Must be 'classification' or 'regression'."
     )
 
-  cache_key = (model_type, checkpoint_path, device, str(dtype))
+  if checkpoint_path is not None and revision is not None:
+    raise ValueError("revision is only supported for remote checkpoints.")
+
+  cache_key = (model_type, checkpoint_path, device, str(dtype), revision)
   if use_cache:
     _LOAD_CACHE_LOCK.acquire()
   try:
@@ -154,7 +161,9 @@ def load(
           "Downloading TabFM v1.0.0 PyTorch %s weights from Hugging Face...",
           model_type,
       )
-      model = TabFM_HF.from_pretrained(HF_REPO_ID, subfolder=model_type)
+      model = TabFM_HF.from_pretrained(
+          HF_REPO_ID, subfolder=model_type, revision=revision
+      )
     else:
       local_dir = checkpoint_path
       if not os.path.isdir(local_dir):
