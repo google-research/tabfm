@@ -122,7 +122,7 @@ def load_model(checkpoint_dir: str, step: int | None = None) -> Any:
     An instantiated TabFM model with restored parameters.
   """
   import json  # pylint: disable=g-import-not-at-top
-  from tabfm.src.model import TabFM  # pylint: disable=g-import-not-at-top
+  from tabfm.src.jax import model as tabfm_model  # pylint: disable=g-import-not-at-top
 
   # 1. Load architecture config
   config_path = os.path.join(checkpoint_dir, "config.json")
@@ -132,9 +132,19 @@ def load_model(checkpoint_dir: str, step: int | None = None) -> Any:
   with open(config_path, "r") as f:
     model_config = json.load(f)
 
+  # JSON stores enum-typed arguments as plain strings; convert them back so
+  # they pass the TabFM constructor's type checks.
+  for key in ("col_attention_impl", "row_attention_impl", "icl_attention_impl"):
+    if key in model_config:
+      model_config[key] = tabfm_model.AttentionImplementation(model_config[key])
+  if "y_embedding_scheme" in model_config:
+    model_config["y_embedding_scheme"] = tabfm_model.YEmbeddingScheme(
+        model_config["y_embedding_scheme"]
+    )
+
   # 2. Instantiate TabFM with dummy RNGs (overwritten by checkpoint)
   rngs = nnx.Rngs(0)
-  model = TabFM(rngs=rngs, **model_config)
+  model = tabfm_model.TabFM(rngs=rngs, **model_config)
 
   # 3. Create CheckpointManager
   checkpoint_manager = create_checkpoint_manager(checkpoint_dir, read_only=True)

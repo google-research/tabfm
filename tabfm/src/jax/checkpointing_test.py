@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
+import os
 import unittest
 
 import chex
@@ -100,6 +102,54 @@ class CheckpointingTest(unittest.IsolatedAsyncioTestCase, absltest.TestCase):
 
     # Check that iterator is restored to correct position
     self.assertEqual(next(restored_iter)["data"], 1)
+
+  def test_load_model_from_config_json(self):
+    # config.json can only hold plain JSON values, so enum-typed arguments are
+    # stored as their string values.
+    model_config = {
+        "loss": "cross_entropy",
+        "max_classes": 3,
+        "embed_dim": 8,
+        "col_num_blocks": 1,
+        "col_nhead": 1,
+        "col_num_inds": 4,
+        "row_num_blocks": 1,
+        "row_nhead": 1,
+        "row_num_cls": 1,
+        "icl_num_blocks": 1,
+        "icl_nhead": 1,
+        "col_attention_impl": "flash",
+        "row_attention_impl": "jax",
+        "icl_attention_impl": "flash",
+        "y_embedding_scheme": "add_y_to_x_post_embedding",
+    }
+    checkpoint_dir = self.create_tempdir().full_path
+    with open(os.path.join(checkpoint_dir, "config.json"), "w") as f:
+      json.dump(model_config, f)
+
+    model = tabfm_model.TabFM(
+        **{
+            **model_config,
+            "col_attention_impl": tabfm_model.AttentionImplementation.FLASH,
+            "row_attention_impl": tabfm_model.AttentionImplementation.JAX,
+            "icl_attention_impl": tabfm_model.AttentionImplementation.FLASH,
+            "y_embedding_scheme": (
+                tabfm_model.YEmbeddingScheme.ADD_Y_TO_X_POST_EMBEDDING
+            ),
+        },
+        rngs=nnx.Rngs(0),
+    )
+    checkpoint_manager = checkpointing.create_checkpoint_manager(checkpoint_dir)
+    checkpointing.save_checkpoint_state(checkpoint_manager, 1, model, None)
+
+    loaded = checkpointing.load_model(checkpoint_dir)
+
+    self.assertIsInstance(loaded, tabfm_model.TabFM)
+    self.assertEqual(
+        loaded.cell_embedder.y_embedding_scheme,
+        tabfm_model.YEmbeddingScheme.ADD_Y_TO_X_POST_EMBEDDING,
+    )
+    chex.assert_trees_all_equal(nnx.state(model), nnx.state(loaded))
 
 
 if __name__ == "__main__":
