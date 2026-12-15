@@ -118,6 +118,36 @@ class MemoryEfficientAttentionTest(absltest.TestCase):
     )
     self._assert_flash_matches_reference(q_len, kv_len, bias, chunk_size=128)
 
+  def test_lengths_not_multiple_of_chunk_size_no_bias(self):
+    # Lengths above the chunk size that are not a multiple of it are padded
+    # internally; the padded keys must not receive attention weight.
+    self._assert_flash_matches_reference(200, 300, None, chunk_size=128)
+
+  def test_lengths_not_multiple_of_chunk_size_query_varying_mask(self):
+    q_len, kv_len = 200, 300
+    query_idx = jnp.arange(q_len)[:, None]
+    key_idx = jnp.arange(kv_len)[None, :]
+    mask = jnp.broadcast_to(
+        (key_idx <= query_idx + 50)[None, None], (_BATCH, 1, q_len, kv_len)
+    )
+    self._assert_flash_matches_reference(
+        q_len, kv_len, _mask_to_bias(mask), chunk_size=128
+    )
+
+  def test_lengths_not_multiple_of_chunk_size_broadcast_key_mask(self):
+    q_len = kv_len = 200
+    key_idx = jnp.arange(kv_len)[None, :]
+    mask = jnp.broadcast_to((key_idx < 150)[None, None], (_BATCH, 1, 1, kv_len))
+    self._assert_flash_matches_reference(
+        q_len, kv_len, _mask_to_bias(mask), chunk_size=128
+    )
+
+  def test_lengths_not_multiple_of_chunk_size_kv_broadcastable_bias(self):
+    q_len, kv_len = 200, 300
+    rng = np.random.default_rng(1)
+    bias = jnp.asarray(rng.standard_normal((_BATCH, 1, q_len, 1)), jnp.float32)
+    self._assert_flash_matches_reference(q_len, kv_len, bias, chunk_size=128)
+
 
 if __name__ == "__main__":
   absltest.main()

@@ -935,5 +935,55 @@ class RotaryEmbeddingTest(parameterized.TestCase):
     self.assertTrue(bool(jnp.all(jnp.isfinite(out))))
 
 
+class TabFMFlashAttentionTest(parameterized.TestCase):
+  """FLASH attention must match JAX attention for any sequence length."""
+
+  @parameterized.named_parameters(
+      # 200 rows: column and ICL attention lengths above 128, not a multiple.
+      dict(testcase_name='rows_not_multiple_of_128', num_rows=200, num_feats=4),
+      # 130 features + 2 CLS tokens: row attention length 132.
+      dict(
+          testcase_name='features_not_multiple_of_128',
+          num_rows=16,
+          num_feats=130,
+      ),
+  )
+  def test_flash_matches_jax(self, num_rows, num_feats):
+    def make_model(attention_impl):
+      model = tabfm_model.TabFM(
+          loss='cross_entropy',
+          max_classes=5,
+          embed_dim=8,
+          col_num_blocks=1,
+          col_nhead=2,
+          col_num_inds=8,
+          row_num_blocks=1,
+          row_nhead=2,
+          row_num_cls=2,
+          icl_num_blocks=1,
+          icl_nhead=2,
+          col_attention_impl=attention_impl,
+          row_attention_impl=attention_impl,
+          icl_attention_impl=attention_impl,
+          rngs=nnx.Rngs(0),
+          dtype=jnp.float32,
+      )
+      _init_model_deterministically(model)
+      return model
+
+    x_key, y_key = jax.random.split(jax.random.key(0))
+    X = jax.random.normal(x_key, (2, num_rows, num_feats))
+    y = jax.random.randint(y_key, (2, num_rows), 0, 5)
+    train_size = jnp.array([num_rows // 2, num_rows // 2 + 1])
+
+    out_jax = make_model(AttentionImplementation.JAX)(X, y, train_size)
+    out_flash = make_model(AttentionImplementation.FLASH)(X, y, train_size)
+
+    # Logits reach ~40 with these unit-variance weights; the tolerance covers
+    # float32 rounding differences between the two attention kernels, which
+    # are the same size for lengths that need no padding (e.g. 256).
+    chex.assert_trees_all_close(out_flash, out_jax, atol=1e-3, rtol=1e-3)
+
+
 if __name__ == '__main__':
   absltest.main()
