@@ -204,9 +204,10 @@ sampled/context rows rather than consuming the full table at once.
 
 ### Is there a TabFM technical report or paper?
 
-A technical report is not included in this repository at this time. If a report
-or paper describing the architecture, training pipeline, datasets, and evaluation
-methodology is released, this README will be updated with a link.
+Yes. The architecture, training pipeline, datasets, and evaluation methodology
+are described in
+[TabFM: A Zero-Shot Foundation Model for Tabular Data](https://arxiv.org/abs/2609.37959).
+See [Citation](#citation) below for a BibTeX entry.
 
 ---
 ## Running Tests
@@ -226,4 +227,22 @@ Alternatively, if you have Bazel installed, you can run tests with:
 
 ```bash
 bazel test //...
+```
+
+---
+
+## Citation
+
+If you use TabFM in your research, please cite:
+
+```bibtex
+@misc{kong2026tabfmzeroshotfoundationmodel,
+      title={TabFM: A Zero-Shot Foundation Model for Tabular Data},
+      author={Weihao Kong and Erez Louidor Ilan and Shuxin Nie and Taman Narayan and Rajat Sen and Yichen Zhou and Deqing Fu and Samet Oymak and Abhimanyu Das},
+      year={2026},
+      eprint={2609.37959},
+      archivePrefix={arXiv},
+      primaryClass={cs.LG},
+      url={https://arxiv.org/abs/2609.37959},
+}
 ```
