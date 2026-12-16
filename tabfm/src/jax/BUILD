@@ -22,9 +22,6 @@ py_library(
     name = "checkpointing",
     srcs = ["checkpointing.py"],
     deps = [
-        ":model",
-        "@pip//flax",
-        "@pip//importlib_resources",
         "@pip//orbax_checkpoint",
     ],
 )
@@ -70,13 +67,8 @@ py_test(
     srcs = ["checkpointing_test.py"],
     deps = [
         ":checkpointing",
-        ":model",
         "@pip//absl_py",
-        "@pip//chex",
-        "@pip//flax",
-        "@pip//importlib_resources",
-        "@pip//jax",
-        "@pip//optax",
+        "@pip//orbax_checkpoint",
     ],
 )
 
