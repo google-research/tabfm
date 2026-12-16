@@ -32,7 +32,6 @@ L: Generic linear/feature dimension
 Y: Number of layers (a.k.a blocks)
 """
 
-from absl import logging
 import chex
 import math
 from math import pi
@@ -248,9 +247,15 @@ class RotaryEmbedding(nnx.Module):
     self.interpolate_factor = interpolate_factor
     self.dtype = dtype
 
-    assert dim >=2, f'dim must be at least 2. Got {dim}'
-    # Apply theta rescaling based on NTK-aware scaling for longer sequence lengths
-    theta *= theta_rescale_factor ** (dim / (dim - 2))
+    assert dim >= 2, f'dim must be at least 2. Got {dim}'
+    if theta_rescale_factor != 1.0:
+      if dim == 2:
+        raise ValueError(
+            'theta_rescale_factor != 1.0 is not supported when dim == 2'
+            ' (NTK-aware scaling divides by dim - 2).'
+        )
+      # Apply theta rescaling based on NTK-aware scaling for longer sequences.
+      theta *= theta_rescale_factor ** (dim / (dim - 2))
 
     # Initialize frequencies based on 'freqs_for'
     if exists(custom_freqs):

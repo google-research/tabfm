@@ -114,6 +114,11 @@ print("Predictions:", predictions)
 print("Class Probabilities:\n", probabilities)
 ```
 
+For reproducible checkpoint loading, pass the Hugging Face commit SHA as
+`tabfm_v1_0_0.load(revision="your-commit-sha")` on either backend. The
+process-wide model cache distinguishes revisions; omitting `revision` retains
+the default Hugging Face revision.
+
 ### 2. Regression Example
 
 ```python
@@ -193,15 +198,16 @@ TabFM uses in-context learning over a bounded context window, so very large
 tables should be sampled or split before inference. The scikit-learn estimators
 expose the main practical limits through `max_num_features` and `max_num_rows`
 (defaults are 500 features and 100 context rows), plus `n_estimators` for
-ensembling over multiple sampled contexts and `inference_batch_size` for memory
+ensembling over multiple sampled contexts and `batch_size` for memory
 control. If your dataset is larger than these limits, TabFM will work with the
 sampled/context rows rather than consuming the full table at once.
 
 ### Is there a TabFM technical report or paper?
 
-A technical report is not included in this repository at this time. If a report
-or paper describing the architecture, training pipeline, datasets, and evaluation
-methodology is released, this README will be updated with a link.
+Yes. The architecture, training pipeline, datasets, and evaluation methodology
+are described in
+[TabFM: A Zero-Shot Foundation Model for Tabular Data](https://arxiv.org/abs/2609.37959).
+See [Citation](#citation) below for a BibTeX entry.
 
 ---
 ## Running Tests
@@ -221,4 +227,22 @@ Alternatively, if you have Bazel installed, you can run tests with:
 
 ```bash
 bazel test //...
+```
+
+---
+
+## Citation
+
+If you use TabFM in your research, please cite:
+
+```bibtex
+@misc{kong2026tabfmzeroshotfoundationmodel,
+      title={TabFM: A Zero-Shot Foundation Model for Tabular Data},
+      author={Weihao Kong and Erez Louidor Ilan and Shuxin Nie and Taman Narayan and Rajat Sen and Yichen Zhou and Deqing Fu and Samet Oymak and Abhimanyu Das},
+      year={2026},
+      eprint={2609.37959},
+      archivePrefix={arXiv},
+      primaryClass={cs.LG},
+      url={https://arxiv.org/abs/2609.37959},
+}
 ```

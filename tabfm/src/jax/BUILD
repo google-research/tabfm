@@ -89,6 +89,7 @@ py_library(
         ":model",
         "@pip//absl_py",
         "@pip//flax",
+        "@pip//huggingface_hub",
         "@pip//jax",
         "@pip//orbax_checkpoint",
     ],

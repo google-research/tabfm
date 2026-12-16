@@ -49,6 +49,19 @@ py_test(
     ],
 )
 
+py_test(
+    name = "checkpoint_revision_test",
+    srcs = ["checkpoint_revision_test.py"],
+    # Prevent the sibling jax/ package from shadowing the JAX dependency.
+    env = {"PYTHONSAFEPATH": "1"},
+    deps = [
+        "//tabfm/src/jax:tabfm_v1_0_0",
+        "//tabfm/src/pytorch:tabfm_v1_0_0",
+        "@pip//absl_py",
+        "@pip//typeguard",
+    ],
+)
+
 py_library(
     name = "torch_convert",
     srcs = ["hugging_face/torch_convert.py"],

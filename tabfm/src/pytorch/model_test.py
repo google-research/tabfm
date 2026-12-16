@@ -20,7 +20,11 @@ import torch
 from flax import nnx
 import jax.numpy as jnp
 
-from tabfm.src.jax.model import TabFM as JaxTabFM, YEmbeddingScheme
+from tabfm.src.jax.model import (
+    RotaryEmbedding as JaxRotaryEmbedding,
+    TabFM as JaxTabFM,
+    YEmbeddingScheme,
+)
 from tabfm.src.pytorch import model as PyTorchTabFM
 from tabfm.src.hugging_face.torch_convert import convert, jax_params
 
@@ -53,110 +57,138 @@ class PyTorchModelTest(unittest.TestCase):
     out = model(x, y, train_size)
     self.assertEqual(out.shape, (2, 4, 10))
 
+  def _assert_jax_pytorch_parity(
+      self, *, is_classifier: bool, embed_dim: int, nhead: int
+  ):
+    """Verifies JAX vs PyTorch model outputs match within 1e-4."""
+    cfg = dict(
+        embed_dim=embed_dim,
+        max_classes=4,
+        col_num_blocks=2,
+        col_nhead=nhead,
+        col_num_inds=16,
+        row_num_blocks=2,
+        row_nhead=nhead,
+        row_num_cls=4,
+        icl_num_blocks=3,
+        icl_nhead=nhead,
+        ff_factor=4,
+        feature_group_size=3,
+        use_bias=False,
+    )
+
+    jax_model = JaxTabFM(
+        loss="cross_entropy" if is_classifier else "rmse",
+        activation="swiglu",
+        feature_group=True,
+        **cfg,
+        y_embedding_scheme=YEmbeddingScheme.ADD_Y_TO_X_POST_EMBEDDING,
+        rngs=nnx.Rngs(42),
+        dtype=jnp.float32,
+    )
+
+    torch_model = PyTorchTabFM.TabFM(
+        embed_dim=cfg["embed_dim"],
+        max_classes=cfg["max_classes"],
+        col_num_blocks=cfg["col_num_blocks"],
+        col_nhead=cfg["col_nhead"],
+        col_num_inds=cfg["col_num_inds"],
+        row_num_blocks=cfg["row_num_blocks"],
+        row_nhead=cfg["row_nhead"],
+        row_num_cls=cfg["row_num_cls"],
+        icl_num_blocks=cfg["icl_num_blocks"],
+        icl_nhead=cfg["icl_nhead"],
+        ff_factor=cfg["ff_factor"],
+        feature_group_size=cfg["feature_group_size"],
+        is_classifier=is_classifier,
+    )
+
+    state_dict, missing = convert(jax_params(jax_model), torch_model)
+    self.assertEqual(len(missing), 0)
+    torch_model.load_state_dict(state_dict, strict=True)
+    torch_model.eval()
+
+    b, t, h = 3, 5, 8
+    np.random.seed(123)
+    x_np = np.random.normal(size=(b, t, h)).astype(np.float32)
+    if is_classifier:
+      y_np = np.random.randint(
+          0, cfg["max_classes"], size=(b, t)
+      ).astype(np.float32)
+    else:
+      y_np = np.random.normal(size=(b, t)).astype(np.float32)
+
+    train_size_np = np.array([2, 3, 4], dtype=np.int32)
+    d_np = np.array([5, 6, 7], dtype=np.int32)
+    cat_mask_np = np.zeros((b, h), dtype=bool)
+    cat_mask_np[0, :3] = True
+    cat_mask_np[1, :4] = True
+
+    jax_out = jax_model(
+        jnp.array(x_np),
+        jnp.array(y_np),
+        jnp.array(train_size_np),
+        cat_mask=jnp.array(cat_mask_np),
+        d=jnp.array(d_np),
+    )
+    jax_out_np = np.asarray(jax_out)
+
+    with torch.no_grad():
+      torch_out = torch_model(
+          torch.from_numpy(x_np),
+          torch.from_numpy(y_np),
+          torch.from_numpy(train_size_np),
+          cat_mask=torch.from_numpy(cat_mask_np),
+          d=torch.from_numpy(d_np),
+      )
+      torch_out_np = torch_out.numpy()
+
+    diff = np.abs(jax_out_np - torch_out_np)
+    max_diff = np.max(diff)
+    mean_diff = np.mean(diff)
+
+    self.assertLess(
+        max_diff,
+        1e-4,
+        f"Fidelity discrepancy found: max diff = {max_diff}, mean diff = "
+        f"{mean_diff} for is_classifier={is_classifier}, "
+        f"embed_dim={embed_dim}, nhead={nhead}",
+    )
+
   def test_jax_pytorch_parity(self):
-    """Verifies JAX vs PyTorch model outputs are numerically equal up to 1e-4."""
+    """Verifies JAX vs PyTorch model outputs match within 1e-4."""
     for is_classifier in [True, False]:
       with self.subTest(is_classifier=is_classifier):
-        # 1. Config definitions
-        cfg = dict(
-            embed_dim=32,
-            max_classes=4,
-            col_num_blocks=2,
-            col_nhead=4,
-            col_num_inds=16,
-            row_num_blocks=2,
-            row_nhead=4,
-            row_num_cls=4,
-            icl_num_blocks=3,
-            icl_nhead=4,
-            ff_factor=4,
-            feature_group_size=3,
-            use_bias=False
+        self._assert_jax_pytorch_parity(
+            is_classifier=is_classifier, embed_dim=32, nhead=4
         )
 
-        # 2. Instantiate JAX model deterministically (random init)
-        jax_model = JaxTabFM(
-            loss="cross_entropy" if is_classifier else "rmse",
-            activation="swiglu",
-            feature_group=True,
-            **cfg,
-            y_embedding_scheme=YEmbeddingScheme.ADD_Y_TO_X_POST_EMBEDDING,
-            rngs=nnx.Rngs(42),
-            dtype=jnp.float32
-        )
+  def test_jax_pytorch_rope_dim_two_parity(self):
+    """Verifies JAX RotaryEmbedding(dim=2) matches PyTorch RoPE(dim=2)."""
+    jax_rope = JaxRotaryEmbedding(
+        dim=2, theta=100000.0, rngs=nnx.Rngs(0), dtype=jnp.float32
+    )
+    torch_rope = PyTorchTabFM.RoPE(dim=2, base=100000.0)
 
-        # 3. Instantiate PyTorch model with matching config
-        torch_model = PyTorchTabFM.TabFM(
-            embed_dim=cfg["embed_dim"],
-            max_classes=cfg["max_classes"],
-            col_num_blocks=cfg["col_num_blocks"],
-            col_nhead=cfg["col_nhead"],
-            col_num_inds=cfg["col_num_inds"],
-            row_num_blocks=cfg["row_num_blocks"],
-            row_nhead=cfg["row_nhead"],
-            row_num_cls=cfg["row_num_cls"],
-            icl_num_blocks=cfg["icl_num_blocks"],
-            icl_nhead=cfg["icl_nhead"],
-            ff_factor=cfg["ff_factor"],
-            feature_group_size=cfg["feature_group_size"],
-            is_classifier=is_classifier
-        )
+    np.testing.assert_allclose(
+        np.asarray(jax_rope.freqs[...]),
+        torch_rope.freqs.detach().numpy(),
+        atol=1e-6,
+    )
 
-        state_dict, missing = convert(jax_params(jax_model), torch_model)
-        self.assertEqual(len(missing), 0)
-        torch_model.load_state_dict(state_dict, strict=True)
-        torch_model.eval()
+    rng = np.random.default_rng(0)
+    x_np = rng.normal(size=(2, 5, 2, 2)).astype(np.float32)
+    jax_out = np.asarray(jax_rope.rotate_queries_or_keys(jnp.array(x_np)))
+    with torch.no_grad():
+      torch_out = torch_rope.rotate(torch.from_numpy(x_np)).numpy()
+    np.testing.assert_allclose(jax_out, torch_out, atol=1e-6)
 
-        # 5. Prepare random input data
-        b, t, h = 3, 5, 8
-        np.random.seed(123)
-        x_np = np.random.normal(size=(b, t, h)).astype(np.float32)
-        
-        if is_classifier:
-          y_np = np.random.randint(0, cfg["max_classes"], size=(b, t)).astype(np.float32)
-        else:
-          y_np = np.random.normal(size=(b, t)).astype(np.float32)
-          
-        train_size_np = np.array([2, 3, 4], dtype=np.int32)
-        d_np = np.array([5, 6, 7], dtype=np.int32) # active feature counts (d < h)
-        cat_mask_np = np.zeros((b, h), dtype=bool)
-        cat_mask_np[0, :3] = True
-        cat_mask_np[1, :4] = True
-
-        # JAX Inputs
-        x_jax = jnp.array(x_np)
-        y_jax = jnp.array(y_np)
-        train_size_jax = jnp.array(train_size_np)
-        d_jax = jnp.array(d_np)
-        cat_mask_jax = jnp.array(cat_mask_np)
-
-        # PyTorch Inputs
-        x_torch = torch.from_numpy(x_np)
-        y_torch = torch.from_numpy(y_np)
-        train_size_torch = torch.from_numpy(train_size_np)
-        d_torch = torch.from_numpy(d_np)
-        cat_mask_torch = torch.from_numpy(cat_mask_np)
-
-        # 6. Forward passes
-        # JAX
-        jax_out = jax_model(x_jax, y_jax, train_size_jax, cat_mask=cat_mask_jax, d=d_jax)
-        jax_out_np = np.asarray(jax_out)
-
-        # PyTorch
-        with torch.no_grad():
-          torch_out = torch_model(x_torch, y_torch, train_size_torch, cat_mask=cat_mask_torch, d=d_torch)
-          torch_out_np = torch_out.numpy()
-
-        # 7. Compare JAX vs PyTorch outputs
-        diff = np.abs(jax_out_np - torch_out_np)
-        max_diff = np.max(diff)
-        mean_diff = np.mean(diff)
-
-        # Assert max difference is less than 1e-4
-        self.assertLess(
-            max_diff,
-            1e-4,
-            f"Fidelity discrepancy found: max diff = {max_diff}, mean diff = {mean_diff} for is_classifier={is_classifier}"
+  def test_jax_pytorch_parity_head_dim_two(self):
+    """Verifies JAX vs PyTorch parity when head dim (embed_dim//nhead) is 2."""
+    for is_classifier in [True, False]:
+      with self.subTest(is_classifier=is_classifier):
+        self._assert_jax_pytorch_parity(
+            is_classifier=is_classifier, embed_dim=16, nhead=8
         )
 
   def _make_prefill_decode_model(self):
