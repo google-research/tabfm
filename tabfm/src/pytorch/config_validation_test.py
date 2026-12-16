@@ -29,6 +29,13 @@ class ConfigValidationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'dim must be at least 2'):
           model.RoPE(dim=dim, base=10000.0)
 
+  def test_rope_rejects_odd_dimension(self):
+    with self.assertRaisesRegex(ValueError, 'dim must be even'):
+      model.RoPE(dim=3, base=10000.0)
+
+  def test_rope_accepts_minimum_even_dimension(self):
+    self.assertEqual(model.RoPE(dim=2, base=10000.0).freqs.shape, (1,))
+
   def test_transformer_activation_set_matches_jax(self):
     for activation in ('relu', 'gelu', 'swiglu'):
       with self.subTest(activation=activation):
@@ -41,6 +48,10 @@ class ConfigValidationTest(unittest.TestCase):
       model.MultiheadAttentionBlock(
           d_model=8, nhead=2, dim_ff=16, activation='silu'
       )
+
+  def test_mlp_still_accepts_silu(self):
+    mlp = model.MLP(in_dim=8, hidden_dims=[16], out_dim=8, activation='silu')
+    self.assertIs(mlp.act, model.get_activation('silu'))
 
   def test_unknown_activation_has_clear_error(self):
     with self.assertRaisesRegex(ValueError, 'Activation must be one of'):

@@ -38,13 +38,15 @@ def _gelu_tanh(x):
   return F.gelu(x, approximate="tanh")
 
 
-def get_activation(name):
+def get_activation(name, *, transformer=False):
   # Activations are stored as module attributes (e.g. MLP.act), so they must be
   # picklable for AutoGluon/TabArena's pickle-based save. A module-level
   # function pickles by reference; a lambda would not.
-  activations = {"relu": F.relu, "gelu": _gelu_tanh, "silu": F.silu}
+  activations = {"relu": F.relu, "gelu": _gelu_tanh}
+  # The transformer block applies SiLU to the gate in its SwiGLU branch.
+  activations["swiglu" if transformer else "silu"] = F.silu
   if name not in activations:
-    raise ValueError(f"Activation must be one of {list(activations.keys())}")
+    raise ValueError(f"Activation must be one of {list(activations)}")
   return activations[name]
 
 
@@ -86,6 +88,8 @@ class RoPE(nn.Module):
     super().__init__()
     if dim < 2:
       raise ValueError(f"dim must be at least 2. Got {dim}")
+    if dim % 2:
+      raise ValueError(f"dim must be even. Got {dim}")
     inv = 1.0 / (base ** (torch.arange(0, dim, 2).float() / dim))  # init = formula; overwritten on load
     self.register_buffer("freqs", inv)
 
@@ -169,10 +173,6 @@ class MultiheadAttention(nn.Module):
 class MultiheadAttentionBlock(nn.Module):
   def __init__(self, d_model, nhead, dim_ff, activation="swiglu", rope_base=None):
     super().__init__()
-    if activation not in ("relu", "gelu", "swiglu"):
-      raise ValueError(
-          "Activation must be one of ['relu', 'gelu', 'swiglu']"
-      )
     self.attn = MultiheadAttention(d_model, nhead, rope_base)
     self.pre_attn_ln = RMSNorm(d_model)
     self.post_attn_ln = RMSNorm(d_model)
@@ -182,9 +182,7 @@ class MultiheadAttentionBlock(nn.Module):
     self.linear1 = nn.Linear(d_model, dim_ff)
     if self.swiglu:
       self.linear1_gate = nn.Linear(d_model, dim_ff)
-      self.act = F.silu
-    else:
-      self.act = get_activation(activation)
+    self.act = get_activation(activation, transformer=True)
     self.linear2 = nn.Linear(dim_ff, d_model)
     self.ffn_chunk_size = None  # set to an int to chunk the FFN over tokens
 
