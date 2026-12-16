@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import torch
 import torch.nn.functional as F
 from torch import nn
+from tabfm.src import model_dimensions
 
 
 def _gelu_tanh(x):
@@ -697,6 +698,23 @@ class TabFM(nn.Module):
                row_num_cls=2, icl_num_blocks=2, icl_nhead=2, ff_factor=2,
                feature_group_size=3, num_freq=32, decoder_hidden=None,
                is_classifier=True):
+    model_dimensions.validate_positive_dimensions(
+        embed_dim=embed_dim,
+        max_classes=max_classes,
+        col_num_blocks=col_num_blocks,
+        col_nhead=col_nhead,
+        col_num_inds=col_num_inds,
+        row_num_blocks=row_num_blocks,
+        row_nhead=row_nhead,
+        row_num_cls=row_num_cls,
+        icl_num_blocks=icl_num_blocks,
+        icl_nhead=icl_nhead,
+        ff_factor=ff_factor,
+        feature_group_size=feature_group_size,
+        num_freq=num_freq,
+    )
+    if decoder_hidden is not None:
+      model_dimensions.validate_positive_dimensions(decoder_hidden=decoder_hidden)
     super().__init__()
     self.max_classes = max_classes
     self.is_classifier = is_classifier
