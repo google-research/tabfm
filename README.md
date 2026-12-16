@@ -114,6 +114,11 @@ print("Predictions:", predictions)
 print("Class Probabilities:\n", probabilities)
 ```
 
+For reproducible checkpoint loading, pass the Hugging Face commit SHA as
+`tabfm_v1_0_0.load(revision="your-commit-sha")` on either backend. The
+process-wide model cache distinguishes revisions; omitting `revision` retains
+the default Hugging Face revision.
+
 ### 2. Regression Example
 
 ```python
