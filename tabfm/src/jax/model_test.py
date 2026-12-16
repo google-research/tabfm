@@ -852,5 +852,88 @@ class TabFMPrefillDecodeTest(parameterized.TestCase):
     chex.assert_trees_all_close(out_full_test, out_decode, atol=0.2, rtol=0.1)
 
 
+class RotaryEmbeddingTest(parameterized.TestCase):
+  """Tests for RotaryEmbedding head-dimension bounds and NTK rescaling."""
+
+  @parameterized.parameters('lang', 'pixel', 'constant')
+  def test_dim_two_succeeds_with_default_theta_rescale(self, freqs_for):
+    rope = tabfm_model.RotaryEmbedding(
+        dim=2,
+        freqs_for=freqs_for,
+        rngs=nnx.Rngs(0),
+        dtype=jnp.float32,
+    )
+    self.assertEqual(rope.freqs[...].shape, (1,))
+    self.assertTrue(bool(jnp.all(jnp.isfinite(rope.freqs[...]))))
+    if freqs_for == 'lang':
+      chex.assert_trees_all_close(
+          rope.freqs[...], jnp.array([1.0], dtype=jnp.float32)
+      )
+
+    x = jax.random.normal(jax.random.PRNGKey(0), (2, 5, 2, 2))
+    rotated = rope.rotate_queries_or_keys(x)
+    self.assertEqual(rotated.shape, x.shape)
+    self.assertEqual(rotated.dtype, x.dtype)
+    self.assertTrue(bool(jnp.all(jnp.isfinite(rotated))))
+    chex.assert_trees_all_close(
+        jnp.linalg.norm(rotated, axis=-1),
+        jnp.linalg.norm(x, axis=-1),
+        atol=1e-5,
+    )
+
+  def test_dim_two_with_non_unit_theta_rescale_raises(self):
+    with self.assertRaisesRegex(ValueError, 'dim == 2'):
+      tabfm_model.RotaryEmbedding(
+          dim=2,
+          theta_rescale_factor=2.0,
+          rngs=nnx.Rngs(0),
+          dtype=jnp.float32,
+      )
+
+  def test_dim_below_two_raises_assertion(self):
+    with self.assertRaisesRegex(AssertionError, 'at least 2'):
+      tabfm_model.RotaryEmbedding(
+          dim=1,
+          rngs=nnx.Rngs(0),
+          dtype=jnp.float32,
+      )
+
+  def test_dim_above_two_applies_ntk_theta_rescale(self):
+    rope = tabfm_model.RotaryEmbedding(
+        dim=4,
+        theta=10000.0,
+        theta_rescale_factor=2.0,
+        rngs=nnx.Rngs(0),
+        dtype=jnp.float32,
+    )
+    # rescaled_theta = 10000 * 2^(4 / (4 - 2)) = 40000; freqs[1] = 40000^(-0.5).
+    expected = jnp.array([1.0, 1.0 / 200.0], dtype=jnp.float32)
+    chex.assert_trees_all_close(rope.freqs[...], expected, rtol=1e-6)
+
+  def test_tabfm_with_head_dim_two_runs_forward(self):
+    model = tabfm_model.TabFM(
+        loss='cross_entropy',
+        max_classes=3,
+        embed_dim=4,
+        col_num_blocks=1,
+        col_nhead=2,
+        col_num_inds=4,
+        row_num_blocks=1,
+        row_nhead=2,
+        row_num_cls=1,
+        icl_num_blocks=1,
+        icl_nhead=2,
+        ff_factor=2,
+        feature_group_size=2,
+        rngs=nnx.Rngs(0),
+        dtype=jnp.float32,
+    )
+    x = jax.random.normal(jax.random.PRNGKey(1), (1, 6, 3))
+    y = jax.random.randint(jax.random.PRNGKey(2), (1, 6), 0, 3)
+    out = model(x, y, train_size=jnp.array([3], dtype=jnp.int32))
+    self.assertEqual(out.shape, (1, 6, 3))
+    self.assertTrue(bool(jnp.all(jnp.isfinite(out))))
+
+
 if __name__ == '__main__':
   absltest.main()
