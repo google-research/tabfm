@@ -194,13 +194,19 @@ Our model evaluation results can be found in [results/](results/).
 
 ### Is there a maximum table size for TabFM inputs?
 
-TabFM uses in-context learning over a bounded context window, so very large
-tables should be sampled or split before inference. The scikit-learn estimators
-expose the main practical limits through `max_num_features` and `max_num_rows`
-(defaults are 500 features and 100 context rows), plus `n_estimators` for
-ensembling over multiple sampled contexts and `batch_size` for memory
-control. If your dataset is larger than these limits, TabFM will work with the
-sampled/context rows rather than consuming the full table at once.
+There is no fixed cap on the number of rows; the practical limit is the memory
+of your accelerator, since the training rows are passed to the model as
+context. The scikit-learn estimators expose the main size controls:
+
+*   `max_num_features` (default `500`): each ensemble member uses a random
+    subset of at most this many features.
+*   `max_num_rows` (default `None`): by default every training row is used as
+    context. Set it to an integer to subsample at most this many context rows
+    per ensemble member, which bounds memory and runtime on large tables.
+*   `n_estimators` (default `32`): number of ensemble members, each with its
+    own sampled features and rows.
+*   `batch_size` (default `1`): number of ensemble members run through the
+    model at once; lower values use less memory.
 
 ### Is there a TabFM technical report or paper?
 
