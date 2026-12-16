@@ -18,6 +18,7 @@ from unittest import mock
 from absl.testing import absltest
 import numpy as np
 import pandas as pd
+from sklearn import config_context
 from sklearn.exceptions import NotFittedError
 
 try:
@@ -33,6 +34,24 @@ from tabfm.src.classifier_and_regressor import TabFMRegressor
 from tabfm.src.classifier_and_regressor import TransformToNumerical
 
 # pylint: disable=invalid-name
+
+
+class SoftmaxTest(absltest.TestCase):
+
+  def test_rejects_non_positive_temperature(self):
+    logits = np.array([[1.0, 2.0, 3.0]])
+
+    for temperature in (0.0, -1.0):
+      with self.assertRaisesRegex(ValueError, 'temperature must be greater than 0'):
+        TabFMClassifier.softmax(logits, temperature=temperature)
+
+  def test_positive_temperature_returns_probabilities(self):
+    logits = np.array([[1.0, 2.0, 3.0]])
+
+    probabilities = TabFMClassifier.softmax(logits, temperature=0.9)
+
+    np.testing.assert_allclose(probabilities.sum(axis=-1), 1.0)
+
 
 class EnsembleGeneratorTest(absltest.TestCase):
 
@@ -312,7 +331,7 @@ class OOFPredictionTest(absltest.TestCase):
     with mock.patch.object(
         classifier, "_batch_forward", side_effect=mock_forward
     ) as mock_batch_forward:
-      oof_preds = classifier.predict_oof_proba(cv=2)
+      oof_preds, _ = classifier._predict_oof_proba(cv=2)
 
       self.assertEqual(oof_preds.shape, (2, 10, 2))
       self.assertTrue(mock_batch_forward.called)
@@ -467,7 +486,7 @@ class OOFPredictionTest(absltest.TestCase):
     with mock.patch.object(
         regressor, "_batch_forward", side_effect=mock_forward
     ) as mock_batch_forward:
-      oof_preds = regressor.predict_oof(cv=2)
+      oof_preds, _ = regressor._compute_oof_preds_scaled(cv=2)
 
       self.assertEqual(oof_preds.shape, (2, 10))
       self.assertTrue(mock_batch_forward.called)
@@ -506,7 +525,7 @@ class OOFPredictionTest(absltest.TestCase):
     with mock.patch.object(
         classifier, "_batch_forward", side_effect=mock_forward
     ) as mock_batch_forward:
-      oof_preds = classifier.predict_oof_proba(cv=2)
+      oof_preds, _ = classifier._predict_oof_proba(cv=2)
 
       self.assertEqual(oof_preds.shape, (2, 10, 2))
       self.assertTrue(mock_batch_forward.called)
@@ -684,7 +703,7 @@ class ModelTypeMismatchTest(absltest.TestCase):
     regressor.fit(X, np.random.rand(10))
 
     with self.assertRaisesRegex(ValueError, "model_type='regression'"):
-      regressor.predict_oof(cv=2)
+      regressor._compute_oof_preds_scaled(cv=2)
 
   def test_classifier_predict_proba_raises_on_regression_model(self):
     classifier = TabFMClassifier(model=self._tiny_model("rmse"), n_estimators=2)
@@ -700,7 +719,7 @@ class ModelTypeMismatchTest(absltest.TestCase):
     classifier.fit(X, np.array([0, 1] * 5))
 
     with self.assertRaisesRegex(ValueError, "fit on 2 classes"):
-      classifier.predict_oof_proba(cv=2)
+      classifier._predict_oof_proba(cv=2)
 
 
 @unittest.skipUnless(HAS_JAX, "JAX is required")
@@ -737,7 +756,7 @@ class CalibrationTest(absltest.TestCase):
       )
 
       with mock.patch.object(
-          classifier, "predict_oof_proba", return_value=mock_oof
+          classifier, "_predict_oof_proba", return_value=(mock_oof, None)
       ):
         classifier.fit(X, y)
 
@@ -782,7 +801,7 @@ class CalibrationTest(absltest.TestCase):
       )
 
       with mock.patch.object(
-          classifier, "predict_oof_proba", return_value=mock_oof
+          classifier, "_predict_oof_proba", return_value=(mock_oof, None)
       ):
         classifier.fit(X, y)
 
@@ -795,6 +814,98 @@ class CalibrationTest(absltest.TestCase):
       ):
         probs = classifier.predict_proba(X)
         self.assertEqual(probs.shape, (150, 3))
+
+
+class ClassifierOOFValidationIndexTest(absltest.TestCase):
+
+  def test_fit_uses_returned_validation_indices_for_nnls_and_calibration(self):
+    classifier = TabFMClassifier(
+        model=mock.Mock(max_classes=2),
+        n_estimators=2,
+        norm_methods=["none"],
+        enable_nnls=True,
+        nnls_beta=1.0,
+        binary_calibration_method="platt",
+        average_logits=False,
+    )
+    X = np.arange(18, dtype=float).reshape(6, 3)
+    y = np.array([0, 0, 1, 1, 1, 0])
+    val_idx = np.array([4, 1, 5])
+    oof_probs = np.zeros((2, 6, 2))
+    oof_probs[:, val_idx, :] = np.array([
+        [[0.8, 0.2], [0.3, 0.7], [0.6, 0.4]],
+        [[0.4, 0.6], [0.1, 0.9], [0.7, 0.3]],
+    ])
+    nnls_weights = np.array([0.75, 0.25])
+
+    with mock.patch.object(
+        classifier,
+        "_predict_oof_proba",
+        return_value=(oof_probs, val_idx),
+    ):
+      with mock.patch(
+          "tabfm.src.classifier_and_regressor.opt.nnls",
+          return_value=(nnls_weights, 0.0),
+      ) as mock_nnls:
+        with mock.patch.object(
+            classifier, "_fit_calibration"
+        ) as mock_fit_calibration:
+          classifier.fit(X, y)
+
+    selected_oof_probs = oof_probs[:, val_idx, :]
+    nnls_inputs, nnls_targets = mock_nnls.call_args.args
+    np.testing.assert_allclose(nnls_inputs, selected_oof_probs.reshape(2, -1).T)
+    np.testing.assert_array_equal(nnls_targets, np.eye(2)[y[val_idx]].ravel())
+
+    calibration_probs, calibration_targets = mock_fit_calibration.call_args.args
+    np.testing.assert_allclose(
+        calibration_probs,
+        np.tensordot(nnls_weights, selected_oof_probs, axes=(0, 0)),
+    )
+    np.testing.assert_array_equal(calibration_targets, y[val_idx])
+
+  def test_fit_uses_all_oof_rows_when_validation_indices_are_none(self):
+    classifier = TabFMClassifier(
+        model=mock.Mock(max_classes=2),
+        n_estimators=2,
+        norm_methods=["none"],
+        binary_calibration_method="platt",
+        average_logits=False,
+    )
+    X = np.arange(18, dtype=float).reshape(6, 3)
+    y = np.array([0, 1, 0, 1, 1, 0])
+    oof_probs = np.array([
+        [
+            [0.8, 0.2],
+            [0.3, 0.7],
+            [0.6, 0.4],
+            [0.2, 0.8],
+            [0.1, 0.9],
+            [0.7, 0.3],
+        ],
+        [
+            [0.4, 0.6],
+            [0.1, 0.9],
+            [0.7, 0.3],
+            [0.5, 0.5],
+            [0.3, 0.7],
+            [0.9, 0.1],
+        ],
+    ])
+
+    with mock.patch.object(
+        classifier,
+        "_predict_oof_proba",
+        return_value=(oof_probs, None),
+    ):
+      with mock.patch.object(
+          classifier, "_fit_calibration"
+      ) as mock_fit_calibration:
+        classifier.fit(X, y)
+
+    calibration_probs, calibration_targets = mock_fit_calibration.call_args.args
+    np.testing.assert_allclose(calibration_probs, np.mean(oof_probs, axis=0))
+    np.testing.assert_array_equal(calibration_targets, y)
 
 
 @unittest.skipUnless(HAS_JAX, "JAX is required")
@@ -856,7 +967,7 @@ class StackingTest(absltest.TestCase):
     mock_oof = np.random.dirichlet([1, 1], size=(2, 10))
 
     with mock.patch.object(
-        classifier, "predict_oof_proba", return_value=mock_oof
+        classifier, "_predict_oof_proba", return_value=(mock_oof, None)
     ):
       classifier.fit(X, y)
 
@@ -889,7 +1000,7 @@ class StackingTest(absltest.TestCase):
     mock_oof = np.random.dirichlet([1, 1], size=(2, 50))
 
     with mock.patch.object(
-        classifier, "predict_oof_proba", return_value=mock_oof
+        classifier, "_predict_oof_proba", return_value=(mock_oof, None)
     ):
       with mock.patch.object(classifier, "_fit_calibration") as mock_fit_cal:
         classifier.fit(X, y)
@@ -917,7 +1028,7 @@ class StackingTest(absltest.TestCase):
     mock_oof = np.random.dirichlet([1, 1], size=(2, 10))
 
     with mock.patch.object(
-        classifier, "predict_oof_proba", return_value=mock_oof
+        classifier, "_predict_oof_proba", return_value=(mock_oof, None)
     ):
       classifier.fit(X, y)
 
@@ -944,10 +1055,11 @@ class StackingTest(absltest.TestCase):
 
     mock_oof = np.random.dirichlet([1, 1], size=(2, 10))
     with mock.patch.object(
-        classifier, "predict_oof_proba", return_value=mock_oof
+        classifier, "_predict_oof_proba", return_value=(mock_oof, None)
     ):
       classifier.fit(X, y)
 
+    self.assertIsNone(classifier.ensemble_generator_.holdout_indices_)
     self.assertEqual(classifier.ensemble_generator_.X_.shape[0], 10)
     patterns_none = classifier.ensemble_generator_.row_subsample_patterns_[
         "none"
@@ -964,6 +1076,7 @@ class StackingTest(absltest.TestCase):
         n_estimators=1,
         enable_nnls=True,
         average_logits=False,
+        binary_calibration_method="platt",
         min_rows_for_single_val_split=2,
         num_folds_for_cv=5,
     )
@@ -973,11 +1086,18 @@ class StackingTest(absltest.TestCase):
     with mock.patch.object(
         classifier, "_batch_forward", return_value=np.zeros((1, 2, 2))
     ) as mock_forward:
-      classifier.fit(X, y)
+      with mock.patch.object(
+          classifier, "_fit_calibration"
+      ) as mock_fit_calibration:
+        classifier.fit(X, y)
 
     # With 10 rows and 5 folds, val fold size is 2.
     # It should therefore only run 1 fold instead of 5.
     self.assertEqual(mock_forward.call_count, 1)
+    calibration_probs, calibration_targets = mock_fit_calibration.call_args.args
+    self.assertEqual(calibration_probs.shape, (2, 2))
+    self.assertEqual(calibration_targets.shape, (2,))
+    np.testing.assert_allclose(np.sum(calibration_probs, axis=1), 1.0)
 
   def test_min_rows_for_single_val_split_regressor(self):
     regressor = TabFMRegressor(
@@ -996,6 +1116,93 @@ class StackingTest(absltest.TestCase):
       regressor.fit(X, y)
 
     self.assertEqual(mock_forward.call_count, 1)
+
+  def test_max_num_rows_with_enable_nnls_too_small_raises(self):
+    classifier = TabFMClassifier(
+        model=self.model,
+        n_estimators=2,
+        max_num_rows=2000,
+        average_logits=False,
+        enable_nnls=True,
+    )
+    X = np.random.rand(4000, 3)
+    y = np.array([0, 1] * 2000)
+    with self.assertRaisesRegex(ValueError, "reduce training pool by > 20%"):
+      classifier.fit(X, y)
+
+  def test_max_num_rows_with_enable_nnls_classifier(self):
+    classifier = TabFMClassifier(
+        model=self.model,
+        n_estimators=2,
+        max_num_rows=5000,
+        enable_nnls=True,
+        average_logits=False,
+        binary_calibration_method="platt",
+        num_folds_for_cv=5,
+    )
+    X = np.random.rand(10000, 3)
+    y = np.array([0, 1] * 5000)
+
+    # 5% of 10000 is 500, max(1000, 500) = 1000 validation holdout rows.
+    # Left for training pool: 10000 - 1000 = 9000.
+    with mock.patch.object(
+        classifier, "_batch_forward", return_value=np.zeros((2, 1000, 2))
+    ) as mock_forward:
+      with mock.patch.object(
+          classifier, "_fit_calibration"
+      ) as mock_fit_calibration:
+        classifier.fit(X, y)
+
+    self.assertIsNotNone(classifier.ensemble_generator_.holdout_indices_)
+    self.assertLen(classifier.ensemble_generator_.holdout_indices_, 1000)
+    self.assertEqual(mock_forward.call_count, 1)
+    calibration_probs, calibration_targets = mock_fit_calibration.call_args.args
+    self.assertEqual(calibration_probs.shape, (1000, 2))
+    self.assertEqual(calibration_targets.shape, (1000,))
+    np.testing.assert_allclose(np.sum(calibration_probs, axis=1), 1.0)
+
+  def test_max_num_rows_with_enable_nnls_regressor(self):
+    regressor = TabFMRegressor(
+        model=self.model,
+        n_estimators=2,
+        max_num_rows=5000,
+        enable_nnls=True,
+        num_folds_for_cv=5,
+    )
+    X = np.random.rand(40000, 3)
+    y = np.random.rand(40000)
+
+    # 5% of 40000 is 2000 (true 5% regime between 1k floor and 10k cap).
+    with mock.patch.object(
+        regressor, "_batch_forward", return_value=np.zeros((2, 2000, 1))
+    ) as mock_forward:
+      regressor.fit(X, y)
+
+    self.assertIsNotNone(regressor.ensemble_generator_.holdout_indices_)
+    self.assertLen(regressor.ensemble_generator_.holdout_indices_, 2000)
+    self.assertEqual(mock_forward.call_count, 1)
+
+  def test_max_num_rows_greater_than_N_with_enable_nnls_uses_cv(self):
+    classifier = TabFMClassifier(
+        model=self.model,
+        n_estimators=2,
+        max_num_rows=6000,
+        enable_nnls=True,
+        average_logits=False,
+        num_folds_for_cv=5,
+    )
+    X = np.random.rand(5500, 3)
+    y = np.array([0, 1] * 2750)
+
+    # With max_num_rows=6000 >= N=5500, no holdout set is partitioned and
+    # evaluation runs standard 5-fold CV (1100 validation rows per fold).
+    with mock.patch.object(
+        classifier, "_batch_forward", return_value=np.zeros((2, 1100, 2))
+    ) as mock_forward:
+      classifier.fit(X, y)
+
+    self.assertIsNone(classifier.ensemble_generator_.holdout_indices_)
+    self.assertEqual(mock_forward.call_count, 5)
 
 
 class EnsemblePresetTest(absltest.TestCase):
@@ -1198,6 +1405,26 @@ class ColumnNameRobustnessTest(absltest.TestCase):
     out = TransformToNumerical().fit_transform(X)
 
     self.assertEqual(out.shape, (4, 5))  # unix-ns + 4 derived features
+
+
+class GlobalPandasOutputTest(absltest.TestCase):
+  """Fit must ignore a user's global transform_output="pandas" config."""
+
+  def test_regressor_fit_with_pandas_output_config(self):
+    # A user who calls sklearn.set_config(transform_output="pandas") used to
+    # crash the regressor: the internal target StandardScaler returned a
+    # DataFrame, and `.flatten()` on it raised AttributeError. See issue #58.
+    regressor = TabFMRegressor(n_estimators=2, model=mock.Mock())
+
+    X = np.random.rand(10, 4)
+    y = np.random.rand(10)
+
+    with config_context(transform_output="pandas"):
+      regressor.fit(X, y)
+      # The target scaler stays pinned to ndarray output under the config.
+      scaled = regressor.y_scaler_.transform(y.reshape(-1, 1))
+
+    self.assertIsInstance(scaled, np.ndarray)
 
 
 if __name__ == "__main__":
