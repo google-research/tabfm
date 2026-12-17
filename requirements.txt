@@ -38,7 +38,7 @@ filelock==3.29.4
     #   torch
 flax==0.12.7
     # via tabfm (pyproject.toml)
-fsspec==2024.6.0
+fsspec==2026.6.0
     # via
     #   etils
     #   huggingface-hub
