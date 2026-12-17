@@ -39,13 +39,11 @@ def _gelu_tanh(x):
   return F.gelu(x, approximate="tanh")
 
 
-def get_activation(name, *, transformer=False):
+def get_activation(name):
   # Activations are stored as module attributes (e.g. MLP.act), so they must be
   # picklable for AutoGluon/TabArena's pickle-based save. A module-level
   # function pickles by reference; a lambda would not.
-  activations = {"relu": F.relu, "gelu": _gelu_tanh}
-  # The transformer block applies SiLU to the gate in its SwiGLU branch.
-  activations["swiglu" if transformer else "silu"] = F.silu
+  activations = {"relu": F.relu, "gelu": _gelu_tanh, "silu": F.silu}
   if name not in activations:
     raise ValueError(f"Activation must be one of {list(activations)}")
   return activations[name]
@@ -174,6 +172,9 @@ class MultiheadAttention(nn.Module):
 class MultiheadAttentionBlock(nn.Module):
   def __init__(self, d_model, nhead, dim_ff, activation="swiglu", rope_base=None):
     super().__init__()
+    activations = ["relu", "gelu", "swiglu"]
+    if activation not in activations:
+      raise ValueError(f"Activation must be one of {activations}")
     self.attn = MultiheadAttention(d_model, nhead, rope_base)
     self.pre_attn_ln = RMSNorm(d_model)
     self.post_attn_ln = RMSNorm(d_model)
@@ -183,7 +184,9 @@ class MultiheadAttentionBlock(nn.Module):
     self.linear1 = nn.Linear(d_model, dim_ff)
     if self.swiglu:
       self.linear1_gate = nn.Linear(d_model, dim_ff)
-    self.act = get_activation(activation, transformer=True)
+      self.act = F.silu
+    else:
+      self.act = get_activation(activation)
     self.linear2 = nn.Linear(dim_ff, d_model)
     self.ffn_chunk_size = None  # set to an int to chunk the FFN over tokens
 

@@ -42,7 +42,7 @@ class ConfigValidationTest(unittest.TestCase):
         block = model.MultiheadAttentionBlock(
             d_model=8, nhead=2, dim_ff=16, activation=activation
         )
-        self.assertIsNotNone(block)
+        self.assertEqual(block.swiglu, activation == 'swiglu')
 
     with self.assertRaisesRegex(ValueError, 'Activation must be one of'):
       model.MultiheadAttentionBlock(
@@ -52,6 +52,10 @@ class ConfigValidationTest(unittest.TestCase):
   def test_mlp_still_accepts_silu(self):
     mlp = model.MLP(in_dim=8, hidden_dims=[16], out_dim=8, activation='silu')
     self.assertIs(mlp.act, model.get_activation('silu'))
+
+  def test_swiglu_is_only_available_in_transformer_blocks(self):
+    with self.assertRaisesRegex(ValueError, 'relu.*gelu.*silu'):
+      model.get_activation('swiglu')
 
   def test_unknown_activation_has_clear_error(self):
     with self.assertRaisesRegex(ValueError, 'Activation must be one of'):
