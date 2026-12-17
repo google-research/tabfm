@@ -1427,5 +1427,51 @@ class GlobalPandasOutputTest(absltest.TestCase):
     self.assertIsInstance(scaled, np.ndarray)
 
 
+class DatetimeEncodingTest(absltest.TestCase):
+  """Datetime columns encode to the same values regardless of representation."""
+
+  _DATES = ["2020-01-01", "2021-06-15", "2022-12-31"]
+
+  def _encode(self, fit_column, transform_column=None):
+    encoder = TransformToNumerical().fit(pd.DataFrame({"d": fit_column}))
+    if transform_column is None:
+      transform_column = fit_column
+    return encoder.transform(pd.DataFrame({"d": transform_column}))
+
+  def test_epoch_feature_is_unix_nanoseconds_for_every_time_unit(self):
+    # pandas 3 parses strings to "us" but keeps datetime64[ns] input in "ns";
+    # the epoch feature used to follow the unit, so equal dates differed 1000x.
+    parsed = pd.to_datetime(pd.Series(self._DATES))
+    expected = self._encode(parsed.dt.as_unit("ns"))
+    self.assertEqual(expected[0, 0], 1_577_836_800 * 10**9)  # 2020-01-01
+    for unit in ("s", "ms", "us"):
+      np.testing.assert_array_equal(
+          self._encode(parsed.dt.as_unit(unit)), expected, err_msg=unit
+      )
+
+  def test_fit_and_transform_units_may_differ(self):
+    parsed = pd.to_datetime(pd.Series(self._DATES))
+    np.testing.assert_array_equal(
+        self._encode(parsed.dt.as_unit("us"), parsed.dt.as_unit("ns")),
+        self._encode(parsed.dt.as_unit("ns")),
+    )
+
+  def test_missing_value_fill_respects_duplicate_index(self):
+    # Filling by label used to overwrite the valid 2019 row that shares
+    # index label 0 with the missing row. The fill value (the mean) is 2021.
+    column = pd.Series(
+        pd.to_datetime(["2019-07-01", None, "2023-07-01"]), index=[0, 0, 1]
+    )
+    out = self._encode(column)
+    np.testing.assert_array_equal(out[:, 1], [2019, 2021, 2023])  # year
+
+  def test_dates_outside_nanosecond_range_do_not_overflow(self):
+    column = pd.to_datetime(pd.Series(["1500-01-01", "2300-01-01"]))
+    out = self._encode(column)
+    np.testing.assert_array_equal(out[:, 1], [1500, 2300])  # year
+    self.assertLess(out[0, 0], 0)
+    self.assertGreater(out[1, 0], np.iinfo(np.int64).max)
+
+
 if __name__ == "__main__":
   absltest.main()

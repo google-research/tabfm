@@ -353,12 +353,17 @@ class DatetimeTransformer(BaseEstimator, TransformerMixin):
       series = pd.to_datetime(
           X.iloc[:, pos].copy(), utc=True, errors="coerce", format="mixed"
       )
-      broken_idx = series[
-          (series == "NaT") | series.isna() | series.isnull()
-      ].index
-      if len(broken_idx) > 0:
-        series.loc[broken_idx] = self._fillna_map[pos]
-      X_datetime[f"{pos}"] = pd.to_numeric(series)
+      # Fill by position: a label-based assignment would also overwrite valid
+      # rows that share an index label with a missing one.
+      series = series.fillna(self._fillna_map[pos])
+      # Unix time in nanoseconds whatever the column's time unit (pandas 3
+      # parses strings to "us" but keeps datetime64[ns] input in "ns"). It is
+      # scaled in float64 so dates outside the int64 nanosecond range (before
+      # 1677 or after 2262) don't overflow.
+      ns_per_unit = np.timedelta64(1, series.dt.unit) / np.timedelta64(1, "ns")
+      X_datetime[f"{pos}"] = (
+          pd.to_numeric(series).astype(np.float64) * ns_per_unit
+      )
       for dt_feature in self.features:
         X_datetime[f"{pos}.{dt_feature}"] = getattr(
             series.dt, dt_feature
