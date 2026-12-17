@@ -61,6 +61,12 @@ class SamplingPrimitivesTest(absltest.TestCase):
     self.assertEqual(scaled[0, 0], 0.0)
     self.assertEqual(scaled[0, 1], 1.0)
 
+  def test_temperature_scale_at_tiny_positive_temperature(self):
+    probs = np.array([[0.2, 0.8], [0.5, 0.5], [1.0, 0.0]], dtype=np.float64)
+    with np.errstate(all="raise"):
+      scaled = temperature_scale(probs, 1e-310)
+    np.testing.assert_array_equal(scaled, [[0.0, 1.0], [0.5, 0.5], [1.0, 0.0]])
+
   def test_sample_rows_respects_degenerate_probs(self):
     rng = np.random.default_rng(0)
     probs = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]] * 5)
@@ -328,6 +334,11 @@ class SampleWithoutModelTest(absltest.TestCase):
     for t in (0.0, -1.0, float("nan"), float("inf"), True, False, np.bool_(1)):
       with self.subTest(t=t), self.assertRaisesRegex(ValueError, "t must"):
         gen.sample(4, t=t)
+
+  def test_tiny_positive_temperature_samples_the_mode(self):
+    gen = self._gen(pd.DataFrame({"cat": ["a", "b", "b", "b", "b"]}))
+    out = gen.sample(10, t=1e-310)
+    self.assertTrue((out["cat"] == "b").all())
 
   def test_mixed_column_names(self):
     gen = self._gen(pd.DataFrame({1: [0, 1], "x": [2, 2]}))

@@ -59,10 +59,11 @@ def temperature_scale(
   """Sharpens (t < 1) or flattens (t > 1) row-wise probabilities."""
   if t == 1.0:
     return probs
-  with np.errstate(divide="ignore"):
-    logits = np.log(probs) / t  # zeros -> -inf, stay zero after re-softmax
-  logits -= logits.max(axis=-1, keepdims=True)
-  scaled = np.exp(logits)
+  with np.errstate(divide="ignore", over="ignore"):
+    logits = np.log(probs)
+    # Center before dividing so the maximum stays zero even for tiny t.
+    logits -= logits.max(axis=-1, keepdims=True)
+    scaled = np.exp(logits / t)
   return scaled / scaled.sum(axis=-1, keepdims=True)
 
 
