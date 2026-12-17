@@ -1427,5 +1427,39 @@ class GlobalPandasOutputTest(absltest.TestCase):
     self.assertIsInstance(scaled, np.ndarray)
 
 
+class NumpyIntegerRandomStateTest(absltest.TestCase):
+  """A NumPy integer seed must behave exactly like the equal Python int.
+
+  `random.Random` rejects NumPy integers, and they are common seeds, e.g.
+  `GridSearchCV(param_grid={"random_state": np.arange(5)})`.
+  """
+
+  def _ensemble_views(self, estimator_cls, y, random_state):
+    rng = np.random.default_rng(0)
+    X = rng.random((20, 4))
+    X_test = rng.random((5, 4))
+    estimator = estimator_cls(
+        model=mock.Mock(max_classes=10),
+        n_estimators=4,
+        random_state=random_state,
+    )
+    estimator.fit(X, y)
+    return estimator.ensemble_generator_.transform(X_test)
+
+  def _assert_same_views(self, estimator_cls, y):
+    expected = self._ensemble_views(estimator_cls, y, 3)
+    actual = self._ensemble_views(estimator_cls, y, np.int64(3))
+    self.assertEqual(list(actual), list(expected))
+    for norm_method, (xs, ys) in expected.items():
+      np.testing.assert_array_equal(actual[norm_method][0], xs)
+      np.testing.assert_array_equal(actual[norm_method][1], ys)
+
+  def test_classifier_accepts_numpy_integer_seed(self):
+    self._assert_same_views(TabFMClassifier, np.array([0, 1] * 10))
+
+  def test_regressor_accepts_numpy_integer_seed(self):
+    self._assert_same_views(TabFMRegressor, np.linspace(0.0, 1.0, 20))
+
+
 if __name__ == "__main__":
   absltest.main()

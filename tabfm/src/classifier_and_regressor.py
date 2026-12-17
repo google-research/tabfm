@@ -91,6 +91,25 @@ jt.typed = jt.jaxtyped(typechecker=typeguard.typechecked)
 # feature schema doesn't change when only the model seed varies.
 _DEFAULT_RANDOM_STATE = 42
 
+
+def _as_python_seed(random_state: Optional[int]) -> Optional[int]:
+  """Returns `random_state` in a form `random.Random` accepts.
+
+  `random.Random` rejects NumPy integers such as `np.int64`, which are common
+  seeds in practice (e.g. `GridSearchCV(param_grid={"random_state":
+  np.arange(5)})`), so they are converted to a Python `int`.
+
+  Args:
+    random_state: The seed, a Python or NumPy integer, or None.
+
+  Returns:
+    The seed as a Python `int`, or None.
+  """
+  if isinstance(random_state, np.integer):
+    return int(random_state)
+  return random_state
+
+
 # ---------------------------------------------------------------------------
 # Preprocessing utilities
 # ---------------------------------------------------------------------------
@@ -863,7 +882,7 @@ class FeatureShuffler:
     self.n_features = n_features
     self.method = method
     self.random_state = random_state
-    self.rng_ = random.Random(self.random_state)
+    self.rng_ = random.Random(_as_python_seed(self.random_state))
 
   def shuffle(self, n_estimators: int) -> List[np.ndarray]:
     """Generates a list of feature-shuffle patterns.
@@ -875,7 +894,7 @@ class FeatureShuffler:
       List of ``n_estimators`` arrays, each of length ``self.n_features``,
       representing a permutation of feature indices.
     """
-    self.rng_ = random.Random(self.random_state)
+    self.rng_ = random.Random(_as_python_seed(self.random_state))
     feature_indices = list(range(self.n_features))
 
     if self.method == "none" or n_estimators == 1:
@@ -1237,7 +1256,7 @@ class EnsembleGenerator(TransformerMixin, BaseEstimator):
       self.cat_features_ = np.array([], dtype=np.int64)
       self.cat_values_ = {}
 
-    self.rng_ = random.Random(self.random_state)
+    self.rng_ = random.Random(_as_python_seed(self.random_state))
 
     n_original_features = X.shape[1]
     self.n_original_features_ = n_original_features
