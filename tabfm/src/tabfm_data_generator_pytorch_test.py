@@ -17,7 +17,7 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from tabfm.src.generation import TabFMDataGenerator
+from tabfm.src.tabfm_data_generator import TabFMDataGenerator
 from tabfm.src.pytorch import model as pytorch_model
 
 
@@ -105,6 +105,16 @@ class TabFMDataGeneratorEndToEndTest(unittest.TestCase):
     out = gen.sample(4, column_order=[1, 0])
     self.assertEqual(list(out.columns), [0, 1])
     self.assertEqual(len(out), 4)
+
+  def test_mixed_conditioning_names_remain_distinct(self):
+    df = _reference_frame().rename(columns={"num": 1, "cat": "1"})
+    df["target"] = np.arange(len(df), dtype=float)
+    gen = TabFMDataGenerator(
+        model=_tiny_model(), n_estimators=1, random_state=0
+    ).fit(df)
+    out = gen.sample(4, column_order=["1", 1, "target", "const"])
+    self.assertEqual(list(out.columns), list(df.columns))
+    self.assertEqual(list(out.dtypes), list(df.dtypes))
 
   def test_missing_values_in_conditioned_columns(self):
     rng = np.random.default_rng(0)

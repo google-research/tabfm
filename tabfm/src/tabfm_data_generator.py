@@ -39,6 +39,7 @@ import pandas as pd
 import jaxtyping as jt
 import typeguard
 
+from tabfm.src import model_dimensions
 from tabfm.src.classifier_and_regressor import TabFMClassifier
 
 jt.typed = jt.jaxtyped(typechecker=typeguard.typechecked)
@@ -214,13 +215,18 @@ class TabFMDataGenerator:
 
     Args:
       model: Pre-trained TabFM classification model (NNX or PyTorch module).
-      n_bins: Classes per refinement level for numerical columns, capped at
-        the model's ``max_classes``.
-      n_levels: Refinement levels; numerical columns are sampled over up to
-        ``n_bins ** n_levels`` equal-mass quantile bins.
-      n_estimators: Ensemble members for each internal ``TabFMClassifier``.
+      n_bins: Classes per refinement level for numerical columns, at least 2
+        and capped at the model's ``max_classes``.
+      n_levels: Number of refinement levels (at least 1). Numerical columns
+        use up to ``n_bins ** n_levels`` equal-mass quantile bins.
+      n_estimators: Ensemble members per internal classifier (at least 1).
       random_state: Seed for column-order and sampling randomness.
     """
+    model_dimensions.validate_positive_dimensions(
+        n_bins=n_bins, n_levels=n_levels, n_estimators=n_estimators
+    )
+    if n_bins < 2:
+      raise ValueError(f"n_bins must be at least 2, got {n_bins!r}.")
     self.model = model
     self.n_bins = n_bins
     self.n_levels = n_levels
@@ -228,7 +234,7 @@ class TabFMDataGenerator:
     self.random_state = random_state
 
   def fit(
-      self, X: Any, categorical_features: Optional[List[str]] = None
+      self, X: Any, categorical_features: Optional[List[Any]] = None
   ) -> "TabFMDataGenerator":
     """Stores the reference data and decides each column's strategy.
 
@@ -248,6 +254,10 @@ class TabFMDataGenerator:
     if X.shape[1] == 0 or X.shape[0] < 2:
       raise ValueError("fit() needs at least 2 rows and 1 column.")
     max_classes = int(getattr(self.model, "max_classes", 10))
+    if max_classes < 2:
+      raise ValueError(
+          f"model.max_classes must be at least 2, got {max_classes}."
+      )
     n_bins = min(self.n_bins, max_classes)
     categorical_features = set(categorical_features or [])
 
@@ -304,7 +314,7 @@ class TabFMDataGenerator:
       self,
       n_samples: int,
       t: float = 1.0,
-      column_order: Optional[List[str]] = None,
+      column_order: Optional[List[Any]] = None,
   ) -> pd.DataFrame:
     """Generates new synthetic rows mimicking the reference data.
 
@@ -318,7 +328,7 @@ class TabFMDataGenerator:
     they return different rows; call ``fit()`` again to restart it.
 
     Args:
-      n_samples: Number of synthetic rows to generate.
+      n_samples: Positive number of synthetic rows to generate.
       t: Sampling temperature, a finite positive number; < 1 concentrates
         near the modes of the reference data, > 1 flattens the sampled
         distributions.
@@ -333,11 +343,15 @@ class TabFMDataGenerator:
       raise ValueError(
           "This TabFMDataGenerator is not fitted yet; call fit(X) first."
       )
+    model_dimensions.validate_positive_dimensions(n_samples=n_samples)
+    if isinstance(t, (bool, np.bool_)):
+      raise ValueError("t must be a finite positive number, got a boolean.")
     t = float(t)
     if not (np.isfinite(t) and t > 0):
       raise ValueError(f"t must be a finite positive number, got {t!r}.")
-    if column_order is not None and sorted(column_order) != sorted(
-        self.feature_names_
+    if column_order is not None and (
+        len(column_order) != len(self.feature_names_)
+        or set(column_order) != set(self.feature_names_)
     ):
       raise ValueError(
           "column_order must be a permutation of the fitted columns "
@@ -446,6 +460,7 @@ class TabFMDataGenerator:
       x_synth: pd.DataFrame,
       t: float,
       rng: np.random.Generator,
+      max_digit: Optional[np.ndarray] = None,
   ) -> np.ndarray:
     """Fits a fresh TabFMClassifier and samples one class per synthetic row."""
     clf = TabFMClassifier(
@@ -453,16 +468,21 @@ class TabFMDataGenerator:
         n_estimators=self.n_estimators,
         random_state=int(rng.integers(2**31 - 1)),
     )
-    # sklearn rejects a mix of string and non-string feature names, which
-    # arises once digit columns join integer-labelled reference columns.
-    names = [str(c) for c in x_ref.columns]
+    # sklearn requires uniform name types. Positional names keep e.g. 1 and
+    # "1" distinct when both occur in the conditioning columns.
+    names = [str(i) for i in range(x_ref.shape[1])]
     clf.fit(x_ref.set_axis(names, axis=1), y_train)
     probs = clf.predict_proba(x_synth.set_axis(names, axis=1))
-    probs = np.asarray(probs).astype(np.float64)
-    probs = probs[:, : len(clf.classes_)]
+    classes = np.asarray(clf.classes_)
+    probs = np.asarray(probs, dtype=np.float64)[:, : len(classes)]
+    if max_digit is not None:
+      valid = classes <= max_digit[:, None]
+      probs = np.where(valid, probs, 0.0)
+      # If all predicted mass was masked, draw uniformly over valid digits.
+      probs = np.where(probs.any(axis=1, keepdims=True), probs, valid)
     probs = probs / probs.sum(axis=-1, keepdims=True)
     probs = temperature_scale(probs, t)
-    return np.asarray(clf.classes_)[sample_rows(probs, rng)]
+    return classes[sample_rows(probs, rng)]
 
   def _sample_conditional(
       self,
@@ -494,23 +514,32 @@ class TabFMDataGenerator:
     synth_digits = np.zeros((len(x_cond_synth), spec.n_digits), dtype=np.int64)
     x_ref = x_cond_ref.reset_index(drop=True)
     x_synth = x_cond_synth.reset_index(drop=True)
-    for level in range(spec.n_digits):
+    # Duplicate quantiles can leave the last group of bins incomplete. Only
+    # rows still matching the last bin's prefix need a bound on the next digit.
+    last_id = np.array([len(spec.edges) - 2])
+    last_digits = digits_of(last_id, spec.base, spec.n_digits)[0]
+    at_limit = np.ones(len(x_synth), dtype=bool)
+    for level, last_digit in enumerate(last_digits):
       y_level = ref_digits[:, level]
       if len(np.unique(y_level)) < 2:
         synth_digits[:, level] = y_level[0]
       else:
-        drawn = self._classify_and_sample(x_ref, y_level, x_synth, t, rng)
+        max_digit = None
+        if last_digit < spec.base - 1:
+          max_digit = np.where(at_limit, last_digit, spec.base - 1)
+        drawn = self._classify_and_sample(
+            x_ref, y_level, x_synth, t, rng, max_digit=max_digit
+        )
         # classes_ round-trips through the label encoder, which may widen
         # the integer digits to float; restore ints.
         synth_digits[:, level] = drawn.astype(np.int64)
+      at_limit &= synth_digits[:, level] == last_digit
       digit_col = f"_digit_{level}"
       while digit_col in x_ref.columns:  # avoid clobbering a real column
         digit_col += "_"
       x_ref = x_ref.assign(**{digit_col: ref_digits[:, level]})
       x_synth = x_synth.assign(**{digit_col: synth_digits[:, level]})
     drawn_ids = indices_from_digits(synth_digits, spec.base)
-    # Digit combinations past the last bin can only arise when duplicate
-    # quantiles shrank the bin count below a full power of base; clamp them.
-    drawn_ids = np.minimum(drawn_ids, len(spec.edges) - 2)
-    return sample_within_bins(drawn_ids, spec.edges, rng, spec.atom_value,
-                              spec.atom_frac)
+    return sample_within_bins(
+        drawn_ids, spec.edges, rng, spec.atom_value, spec.atom_frac
+    )

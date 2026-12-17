@@ -63,26 +63,41 @@ py_test(
 )
 
 py_library(
-    name = "generation",
-    srcs = ["generation.py"],
+    name = "tabfm_data_generator",
+    srcs = ["tabfm_data_generator.py"],
     visibility = ["//tabfm:__subpackages__"],
     deps = [
         ":classifier_and_regressor",
+        ":model_dimensions",
         "@pip//jaxtyping",
+        "@pip//numpy",
+        "@pip//pandas",
+        "@pip//typeguard",
+    ],
+)
+
+py_test(
+    name = "tabfm_data_generator_test",
+    srcs = ["tabfm_data_generator_test.py"],
+    env = {"PYTHONSAFEPATH": "1"},
+    deps = [
+        ":tabfm_data_generator",
+        "//tabfm/src/jax:model",
+        "@pip//absl_py",
+        "@pip//flax",
+        "@pip//jax",
         "@pip//numpy",
         "@pip//pandas",
     ],
 )
 
 py_test(
-    name = "generation_test",
-    srcs = ["generation_test.py"],
+    name = "tabfm_data_generator_pytorch_test",
+    srcs = ["tabfm_data_generator_pytorch_test.py"],
+    env = {"PYTHONSAFEPATH": "1"},
     deps = [
-        ":generation",
-        "//tabfm/src/jax:model",
-        "@pip//absl_py",
-        "@pip//flax",
-        "@pip//jax",
+        ":tabfm_data_generator",
+        "//tabfm/src/pytorch:model",
         "@pip//numpy",
         "@pip//pandas",
     ],

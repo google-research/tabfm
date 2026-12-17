@@ -12,27 +12,22 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import unittest
+import importlib.util
+from unittest import mock
 
 from absl.testing import absltest
 import numpy as np
 import pandas as pd
 
-try:
-  from flax import nnx
-  from tabfm.src.jax import model as tabfm_jax_model
-  HAS_JAX = True
-except ImportError:
-  HAS_JAX = False
-from tabfm.src.generation import bin_atoms
-from tabfm.src.generation import bin_values
-from tabfm.src.generation import digits_of
-from tabfm.src.generation import indices_from_digits
-from tabfm.src.generation import quantile_edges
-from tabfm.src.generation import sample_rows
-from tabfm.src.generation import sample_within_bins
-from tabfm.src.generation import TabFMDataGenerator
-from tabfm.src.generation import temperature_scale
+from tabfm.src.tabfm_data_generator import bin_atoms
+from tabfm.src.tabfm_data_generator import bin_values
+from tabfm.src.tabfm_data_generator import digits_of
+from tabfm.src.tabfm_data_generator import indices_from_digits
+from tabfm.src.tabfm_data_generator import quantile_edges
+from tabfm.src.tabfm_data_generator import sample_rows
+from tabfm.src.tabfm_data_generator import sample_within_bins
+from tabfm.src.tabfm_data_generator import TabFMDataGenerator
+from tabfm.src.tabfm_data_generator import temperature_scale
 
 
 class _FakeModel:
@@ -145,6 +140,23 @@ class FitColumnSpecTest(absltest.TestCase):
 
   def _spec(self, gen, name):
     return next(s for s in gen.columns_ if s.name == name)
+
+  def test_invalid_parameters_rejected_before_fit(self):
+    for name, value in (("n_bins", 1), ("n_levels", 0), ("n_estimators", 0)):
+      with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+        TabFMDataGenerator(model=_FakeModel(), **{name: value})
+
+  def test_minimum_parameters_are_valid(self):
+    gen = TabFMDataGenerator(
+        model=_FakeModel(), n_bins=2, n_levels=1, n_estimators=1
+    ).fit(pd.DataFrame({"x": [0.0, 1.0, 2.0]}))
+    self.assertEqual(gen.sample(1).shape, (1, 1))
+
+  def test_model_cannot_cap_bin_count_below_two(self):
+    model = _FakeModel()
+    model.max_classes = 1
+    with self.assertRaisesRegex(ValueError, "max_classes"):
+      TabFMDataGenerator(model=model).fit(pd.DataFrame({"x": [0, 1, 2]}))
 
   def test_infers_kinds_from_dtypes(self):
     df = pd.DataFrame({
@@ -303,12 +315,30 @@ class SampleWithoutModelTest(absltest.TestCase):
   def _gen(self, df):
     return TabFMDataGenerator(model=_FakeModel(), random_state=0).fit(df)
 
-  def test_rejects_non_positive_or_non_finite_temperature(self):
-    gen = self._gen(pd.DataFrame({"num": np.linspace(0.0, 1.0, 20),
-                                  "const": [1.0] * 20}))
-    for t in (0.0, -1.0, float("nan"), float("inf")):
-      with self.assertRaises(ValueError):
+  def test_rejects_non_positive_sample_count(self):
+    gen = self._gen(pd.DataFrame({"x": [0, 1]}))
+    for n_samples in (0, -1):
+      with self.assertRaisesRegex(ValueError, "n_samples"):
+        gen.sample(n_samples)
+
+  def test_rejects_invalid_temperature(self):
+    gen = self._gen(
+        pd.DataFrame({"num": np.linspace(0.0, 1.0, 20), "const": [1.0] * 20})
+    )
+    for t in (0.0, -1.0, float("nan"), float("inf"), True, False, np.bool_(1)):
+      with self.subTest(t=t), self.assertRaisesRegex(ValueError, "t must"):
         gen.sample(4, t=t)
+
+  def test_mixed_column_names(self):
+    gen = self._gen(pd.DataFrame({1: [0, 1], "x": [2, 2]}))
+    out = gen.sample(4, column_order=["x", 1])
+    self.assertEqual(list(out.columns), [1, "x"])
+    for order in ([1, 1], [1, "x", "x"], [1, "y"]):
+      with (
+          self.subTest(order=order),
+          self.assertRaisesRegex(ValueError, "column_order"),
+      ):
+        gen.sample(4, column_order=order)
 
   def test_missing_values_are_reproduced(self):
     num = np.linspace(0.0, 1.0, 1000)
@@ -334,10 +364,66 @@ class SampleWithoutModelTest(absltest.TestCase):
     pd.testing.assert_frame_equal(self._gen(df).sample(10), first)
 
 
-@unittest.skipUnless(HAS_JAX, "JAX backend not installed")
+class ConditionalSamplingTest(absltest.TestCase):
+
+  def test_duplicate_quantiles_mask_digits_for_each_prefix(self):
+    # Fourteen bins numbered 000 through 111 in base 3. Digit 2 is valid
+    # after 0 or 10, but invalid after 1 or 11.
+    df = pd.DataFrame({
+        "group": ["a", "b"] * 14,
+        "x": np.r_[np.zeros(14), np.arange(1, 15)],
+    })
+    gen = TabFMDataGenerator(
+        model=_FakeModel(), n_bins=3, n_levels=3, random_state=0
+    ).fit(df)
+
+    def classifier(probs):
+      clf = mock.Mock(classes_=np.arange(len(probs[0])))
+      clf.predict_proba.return_value = np.array(probs)
+      return clf
+
+    with mock.patch("tabfm.src.tabfm_data_generator.TabFMClassifier") as clf:
+      clf.side_effect = [
+          classifier([[1, 0], [0, 1], [0, 1]]),
+          classifier([[0, 0, 1], [1, 0, 0], [0, 0.01, 0.99]]),
+          classifier([[0, 0, 1], [0, 0, 1], [0.01, 0, 0.99]]),
+      ]
+      out = gen.sample(3, t=0.1, column_order=["group", "x"])
+
+    # The sampled bins must be 022, 102, 110. Clamping would yield 111
+    # for the last row despite zero probability on the last digit 1.
+    ids = bin_values(out["x"].to_numpy(), gen.columns_[1].edges)
+    np.testing.assert_array_equal(ids, [8, 11, 12])
+
+  def test_zero_valid_mass_falls_back_to_uniform_over_valid_labels(self):
+    gen = TabFMDataGenerator(model=_FakeModel())
+    x_ref = pd.DataFrame({"group": [1, 2, 3]})
+    digits = np.array([0, 2, 3])
+    n = 4000
+    with mock.patch("tabfm.src.tabfm_data_generator.TabFMClassifier") as clf:
+      clf.return_value.classes_ = digits
+      clf.return_value.predict_proba.return_value = np.tile([0, 0, 1], (n, 1))
+      drawn = gen._classify_and_sample(
+          x_ref,
+          digits,
+          pd.DataFrame({"group": np.ones(n)}),
+          1.0,
+          np.random.default_rng(0),
+          max_digit=np.full(n, 2),
+      )
+    self.assertCountEqual(np.unique(drawn), [0, 2])
+    self.assertAlmostEqual((drawn == 0).mean(), 0.5, delta=0.03)
+
+
 class JaxEndToEndTest(absltest.TestCase):
 
   def test_sample_with_jax_backend(self):
+    for dependency in ("jax", "flax", "chex", "einops"):
+      if importlib.util.find_spec(dependency) is None:
+        self.skipTest(f"{dependency} is not installed")
+    from flax import nnx
+    from tabfm.src.jax import model as tabfm_jax_model
+
     model = tabfm_jax_model.TabFM(
         loss="cross_entropy",
         max_classes=3,
