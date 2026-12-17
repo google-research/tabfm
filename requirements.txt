@@ -18,7 +18,7 @@ annotated-doc==0.0.4
     # via typer
 anyio==4.14.1
     # via httpx
-certifi==2026.6.17
+certifi==2026.10.18
     # via
     #   httpcore
     #   httpx
