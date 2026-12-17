@@ -1274,6 +1274,22 @@ class CategoricalOrdinalEncoderTest(absltest.TestCase):
     self.assertIsNone(decoded[1, 0])
     self.assertEqual(decoded[2, 0], "known")
 
+  def test_nan_missing_sentinel_round_trips(self):
+    encoder = CategoricalOrdinalEncoder(
+        unknown_value=-1, encoded_missing_value=np.nan
+    )
+    encoder.fit(np.array([["known"], ["other"]], dtype=object))
+
+    encoded = encoder.transform(
+        np.array([[np.nan], ["unseen"], ["known"]], dtype=object)
+    )
+    decoded = encoder.inverse_transform(encoded)
+
+    np.testing.assert_array_equal(encoded[:, 0], [np.nan, -1, 0])
+    self.assertIsNone(decoded[0, 0])
+    self.assertIsNone(decoded[1, 0])
+    self.assertEqual(decoded[2, 0], "known")
+
 
 class DatetimeTransformerTest(absltest.TestCase):
 

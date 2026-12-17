@@ -217,10 +217,10 @@ class CategoricalOrdinalEncoder(BaseEstimator, TransformerMixin):
       if mapped.dtype.name == "category":
         mapped = mapped.astype(object)
 
-      mapped.loc[missing_mask] = self.encoded_missing_value
-
-      # Fill unknowns with unknown_value
+      # Fill unknowns with unknown_value, then mark missing values. In the
+      # other order, a NaN encoded_missing_value is overwritten by fillna.
       X_out[:, i] = mapped.fillna(self.unknown_value).values.astype(self.dtype)
+      X_out[missing_mask, i] = self.encoded_missing_value
 
     return X_out
 
@@ -242,8 +242,11 @@ class CategoricalOrdinalEncoder(BaseEstimator, TransformerMixin):
     for i in range(n_features):
       col = X[:, i]
       cats = self.categories_[i]
-      valid_mask = (col != self.unknown_value) & (
-          col != self.encoded_missing_value
+      # NaN != NaN, so a NaN sentinel needs its own mask.
+      valid_mask = (
+          (col != self.unknown_value)
+          & (col != self.encoded_missing_value)
+          & ~pd.isna(col)
       )
       if np.any(valid_mask):
         indices = col[valid_mask].astype(int)
