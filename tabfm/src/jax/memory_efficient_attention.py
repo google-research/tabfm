@@ -378,7 +378,10 @@ def dot_product_attention_queries_per_head(
 
   # The chunked computation needs the query and key lengths to be multiples of
   # their chunk sizes. Pad them up and mask out the padded keys; the outputs of
-  # the padded queries are sliced off at the end.
+  # the padded queries are sliced off at the end. A length that fits in one
+  # chunk uses a chunk of exactly that length, so it is never padded.
+  query_chunk_size = min(query_chunk_size, query_length)
+  key_chunk_size = min(key_chunk_size, key_length)
   orig_query_length = query_length
   query_pad = -query_length % query_chunk_size
   key_pad = -key_length % key_chunk_size
@@ -390,15 +393,17 @@ def dot_product_attention_queries_per_head(
   if key_pad:
     key = jnp.pad(key, ((0, 0), (0, key_pad), (0, 0), (0, 0)))
     value = jnp.pad(value, ((0, 0), (0, key_pad), (0, 0), (0, 0)))
-    key_padding_bias = jnp.where(
-        jnp.arange(key_length + key_pad) < key_length, 0.0, -1e30
-    ).reshape(1, 1, 1, 1, -1)
+    valid_key = (jnp.arange(key_length + key_pad) < key_length).reshape(
+        1, 1, 1, 1, -1
+    )
+    # Select rather than add, so padded keys get exactly -1e30 whatever the
+    # bias value (adding -1e30 to a large or +inf bias would not mask them).
     if bias is None:
-      bias = key_padding_bias
+      bias = jnp.where(valid_key, 0.0, -1e30)
     else:
       if bias.shape[-1] != 1:
         bias = jnp.pad(bias, ((0, 0),) * 4 + ((0, key_pad),))
-      bias = bias + key_padding_bias.astype(bias.dtype)
+      bias = jnp.where(valid_key, bias, jnp.asarray(-1e30, dtype=bias.dtype))
     key_length += key_pad
 
   if enable_dropout and dropout_rate > 0.0:

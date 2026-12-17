@@ -148,6 +148,25 @@ class MemoryEfficientAttentionTest(absltest.TestCase):
     bias = jnp.asarray(rng.standard_normal((_BATCH, 1, q_len, 1)), jnp.float32)
     self._assert_flash_matches_reference(q_len, kv_len, bias, chunk_size=128)
 
+  def test_lengths_below_chunk_size(self):
+    # Direct callers may pass lengths shorter than the chunk size.
+    q_len, kv_len = 10, 20
+    query_idx = jnp.arange(q_len)[:, None]
+    key_idx = jnp.arange(kv_len)[None, :]
+    mask = jnp.broadcast_to(
+        (key_idx <= query_idx + 5)[None, None], (_BATCH, 1, q_len, kv_len)
+    )
+    self._assert_flash_matches_reference(
+        q_len, kv_len, _mask_to_bias(mask), chunk_size=128
+    )
+
+  def test_padded_keys_masked_under_large_kv_broadcastable_bias(self):
+    # Adding -1e30 to a bias near the float32 max leaves it unchanged, so the
+    # padded keys must be masked by selection, not by addition.
+    q_len, kv_len = 200, 300
+    bias = jnp.full((_BATCH, 1, q_len, 1), 1e38, jnp.float32)
+    self._assert_flash_matches_reference(q_len, kv_len, bias, chunk_size=128)
+
 
 if __name__ == "__main__":
   absltest.main()
