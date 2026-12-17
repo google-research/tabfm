@@ -359,23 +359,6 @@ def dot_product_attention_queries_per_head(
   batch_size, query_length, heads, queries_per_head, _ = query.shape
   _, key_length, _, _ = key.shape
 
-  # TODO: Consider automatic padding to remove this constraint.
-  # if query_length % query_chunk_size != 0 and query_length > query_chunk_size:
-  #   raise ValueError(
-  #       'Sequence length of the query vector %d needs to be less '
-  #       'than, or a multiple of the query_chunk_size %d.'
-  #       % (query_length, query_chunk_size)
-  #   )
-  # if key_length % key_chunk_size != 0 and key_length > key_chunk_size:
-  #   raise ValueError(
-  #       'Sequence length of the key/value vector %d needs to be less '
-  #       'than, or a multiple of the key_chunk_size %d.'
-  #       % (key_length, key_chunk_size)
-  #   )
-
-  # query_chunk_size = jnp.minimum(query_chunk_size, query_length)
-  # key_chunk_size = jnp.minimum(key_chunk_size, key_length)
-
   if bias is not None:
     broadcastable_to = (
         batch_size,
@@ -392,6 +375,36 @@ def dot_product_attention_queries_per_head(
             f' {broadcastable_to}.'
         )
     # bias = jnp.broadcast_to(bias, broadcastable_to)
+
+  # The chunked computation needs the query and key lengths to be multiples of
+  # their chunk sizes. Pad them up and mask out the padded keys; the outputs of
+  # the padded queries are sliced off at the end. A length that fits in one
+  # chunk uses a chunk of exactly that length, so it is never padded.
+  query_chunk_size = min(query_chunk_size, query_length)
+  key_chunk_size = min(key_chunk_size, key_length)
+  orig_query_length = query_length
+  query_pad = -query_length % query_chunk_size
+  key_pad = -key_length % key_chunk_size
+  if query_pad:
+    query = jnp.pad(query, ((0, 0), (0, query_pad), (0, 0), (0, 0), (0, 0)))
+    query_length += query_pad
+    if bias is not None and bias.shape[-2] != 1:
+      bias = jnp.pad(bias, ((0, 0),) * 3 + ((0, query_pad), (0, 0)))
+  if key_pad:
+    key = jnp.pad(key, ((0, 0), (0, key_pad), (0, 0), (0, 0)))
+    value = jnp.pad(value, ((0, 0), (0, key_pad), (0, 0), (0, 0)))
+    valid_key = (jnp.arange(key_length + key_pad) < key_length).reshape(
+        1, 1, 1, 1, -1
+    )
+    # Select rather than add, so padded keys get exactly -1e30 whatever the
+    # bias value (adding -1e30 to a large or +inf bias would not mask them).
+    if bias is None:
+      bias = jnp.where(valid_key, 0.0, -1e30)
+    else:
+      if bias.shape[-1] != 1:
+        bias = jnp.pad(bias, ((0, 0),) * 4 + ((0, key_pad),))
+      bias = jnp.where(valid_key, bias, jnp.asarray(-1e30, dtype=bias.dtype))
+    key_length += key_pad
 
   if enable_dropout and dropout_rate > 0.0:
     # Precompute dropout
@@ -481,6 +494,7 @@ def dot_product_attention_queries_per_head(
       use_extra_logit=use_extra_logit,
       causal_mask=causal_mask,
   )
+  result = result[:, :orig_query_length]
   result = result.reshape(*orig_batch_dims, *result.shape[1:])
   return result
 

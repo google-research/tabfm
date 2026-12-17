@@ -23,6 +23,12 @@ py_library(
 )
 
 py_test(
+    name = "config_validation_test",
+    srcs = ["config_validation_test.py"],
+    deps = [":model"],
+)
+
+py_test(
     name = "model_test",
     srcs = ["model_test.py"],
     deps = [

@@ -35,6 +35,7 @@ _has_torch = importlib.util.find_spec("torch") is not None
 _has_jax = importlib.util.find_spec("jax") is not None
 collect_ignore = []
 if not _has_torch:
+  collect_ignore.append("tabfm/src/pytorch/config_validation_test.py")
   collect_ignore.append("tabfm/src/classifier_and_regressor_pytorch_test.py")
   collect_ignore.append("tabfm/src/tabfm_data_generator_pytorch_test.py")
 if not _has_jax:
