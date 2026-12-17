@@ -19,6 +19,8 @@ py_library(
         "@pip//numpy",
         "@pip//pandas",
         "@pip//scikit_learn",
+        "@pip//scipy",
+        "@pip//typeguard",
     ],
 )
 
@@ -45,6 +47,18 @@ py_test(
         "@pip//absl_py",
         "@pip//flax",
         "@pip//jax",
+        "@pip//numpy",
+    ],
+)
+
+py_test(
+    name = "estimator_parameters_test",
+    srcs = ["estimator_parameters_test.py"],
+    # Prevent the sibling jax/ package from shadowing the JAX dependency.
+    env = {"PYTHONSAFEPATH": "1"},
+    deps = [
+        ":classifier_and_regressor",
+        "@pip//absl_py",
         "@pip//numpy",
     ],
 )
