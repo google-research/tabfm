@@ -17,8 +17,7 @@ keywords = []
 # Installed locally with `pip install -e .`
 # Pinned versions for the full reproducible environment are in requirements.txt.
 # Only the deps with known incompatibilities are constrained; the rest float.
-#   - flax>=0.12.7 provides nnx.ModelAndOptimizer (used in checkpointing.py);
-#     it also requires Python >=3.11.
+#   - flax>=0.12.7 requires Python >=3.11.
 #   - jaxtyping<0.3 / typeguard<3: jaxtyping 0.2.x integrates with typeguard 2.x;
 #     newer typeguard (4.x) rejects jaxtyping's shape-string annotations.
 #   - scikit-learn>=1.6 provides validate_data and the estimator parameter
