@@ -382,6 +382,22 @@ class CellEmbedder(nn.Module):
       self.y_embedder_lookup = MLP(1, [6], embed_dim, activation="gelu")
     self.row_chunk_size = None  # chunk the Fourier expansion over rows
 
+  def _apply(self, fn, recurse=True):
+    # Keep the Fourier frequencies in their own dtype (float32, like the JAX
+    # params) when the model is cast, e.g. by `load()`'s default
+    # `model.to(torch.bfloat16)`. Rounding them to bf16 shifts every sin/cos
+    # feature; device moves still apply.
+    freqs = {
+        name: getattr(self, name)
+        for name in ("fourier_frequencies", "fourier_frequencies_cat")
+    }
+    super()._apply(fn, recurse)
+    for name, original in freqs.items():
+      cast = getattr(self, name)
+      if cast.dtype != original.dtype:
+        setattr(self, name, original.to(device=cast.device))
+    return self
+
   def _group(self, x, d=None):  # x: [B,T,H] -> [B,T,H,G]
     h = x.shape[-1]
     idxs = torch.arange(h, device=x.device)
