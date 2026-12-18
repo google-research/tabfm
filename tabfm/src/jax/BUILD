@@ -8,6 +8,7 @@ py_library(
         "model.py",
     ],
     deps = [
+        "//tabfm/src:model_dimensions",
         ":memory_efficient_attention",
         "@pip//absl_py",
         "@pip//chex",
@@ -22,9 +23,6 @@ py_library(
     name = "checkpointing",
     srcs = ["checkpointing.py"],
     deps = [
-        ":model",
-        "@pip//flax",
-        "@pip//importlib_resources",
         "@pip//orbax_checkpoint",
     ],
 )
@@ -70,13 +68,8 @@ py_test(
     srcs = ["checkpointing_test.py"],
     deps = [
         ":checkpointing",
-        ":model",
         "@pip//absl_py",
-        "@pip//chex",
-        "@pip//flax",
-        "@pip//importlib_resources",
-        "@pip//jax",
-        "@pip//optax",
+        "@pip//orbax_checkpoint",
     ],
 )
 
@@ -88,6 +81,7 @@ py_library(
         ":model",
         "@pip//absl_py",
         "@pip//flax",
+        "@pip//huggingface_hub",
         "@pip//jax",
         "@pip//orbax_checkpoint",
     ],

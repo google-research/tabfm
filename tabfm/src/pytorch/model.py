@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import torch
 import torch.nn.functional as F
 from torch import nn
+from tabfm.src import model_dimensions
 
 
 def _gelu_tanh(x):
@@ -42,9 +43,10 @@ def get_activation(name):
   # Activations are stored as module attributes (e.g. MLP.act), so they must be
   # picklable for AutoGluon/TabArena's pickle-based save. A module-level
   # function pickles by reference; a lambda would not.
-  return {"relu": F.relu,
-          "gelu": _gelu_tanh,
-          "silu": F.silu}[name]
+  activations = {"relu": F.relu, "gelu": _gelu_tanh, "silu": F.silu}
+  if name not in activations:
+    raise ValueError(f"Activation must be one of {list(activations)}")
+  return activations[name]
 
 
 class RMSNorm(nn.Module):
@@ -83,6 +85,10 @@ class RoPE(nn.Module):
 
   def __init__(self, dim, base):
     super().__init__()
+    if dim < 2:
+      raise ValueError(f"dim must be at least 2. Got {dim}")
+    if dim % 2:
+      raise ValueError(f"dim must be even. Got {dim}")
     inv = 1.0 / (base ** (torch.arange(0, dim, 2).float() / dim))  # init = formula; overwritten on load
     self.register_buffer("freqs", inv)
 
@@ -99,6 +105,10 @@ class RoPE(nn.Module):
 class MultiheadAttention(nn.Module):
   def __init__(self, d_model, nhead, rope_base=None):
     super().__init__()
+    if d_model % nhead != 0:
+      raise ValueError(
+          f"d_model ({d_model}) must be divisible by nhead ({nhead})"
+      )
     self.nhead, self.hd = nhead, d_model // nhead
     self.rope_base = rope_base  # None => no RoPE
     self.q_proj = nn.Linear(d_model, d_model)
@@ -162,6 +172,9 @@ class MultiheadAttention(nn.Module):
 class MultiheadAttentionBlock(nn.Module):
   def __init__(self, d_model, nhead, dim_ff, activation="swiglu", rope_base=None):
     super().__init__()
+    activations = ["relu", "gelu", "swiglu"]
+    if activation not in activations:
+      raise ValueError(f"Activation must be one of {activations}")
     self.attn = MultiheadAttention(d_model, nhead, rope_base)
     self.pre_attn_ln = RMSNorm(d_model)
     self.post_attn_ln = RMSNorm(d_model)
@@ -697,6 +710,23 @@ class TabFM(nn.Module):
                row_num_cls=2, icl_num_blocks=2, icl_nhead=2, ff_factor=2,
                feature_group_size=3, num_freq=32, decoder_hidden=None,
                is_classifier=True):
+    model_dimensions.validate_positive_dimensions(
+        embed_dim=embed_dim,
+        max_classes=max_classes,
+        col_num_blocks=col_num_blocks,
+        col_nhead=col_nhead,
+        col_num_inds=col_num_inds,
+        row_num_blocks=row_num_blocks,
+        row_nhead=row_nhead,
+        row_num_cls=row_num_cls,
+        icl_num_blocks=icl_num_blocks,
+        icl_nhead=icl_nhead,
+        ff_factor=ff_factor,
+        feature_group_size=feature_group_size,
+        num_freq=num_freq,
+    )
+    if decoder_hidden is not None:
+      model_dimensions.validate_positive_dimensions(decoder_hidden=decoder_hidden)
     super().__init__()
     self.max_classes = max_classes
     self.is_classifier = is_classifier

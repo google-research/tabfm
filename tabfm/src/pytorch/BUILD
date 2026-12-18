@@ -6,6 +6,7 @@ py_library(
     name = "model",
     srcs = ["model.py"],
     deps = [
+        "//tabfm/src:model_dimensions",
         "@pip//torch",
     ],
 )
@@ -19,6 +20,12 @@ py_library(
         "@pip//torch",
         "@pip//huggingface_hub",
     ],
+)
+
+py_test(
+    name = "config_validation_test",
+    srcs = ["config_validation_test.py"],
+    deps = [":model"],
 )
 
 py_test(

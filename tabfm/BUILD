@@ -9,6 +9,8 @@ py_library(
     srcs = ["__init__.py"],
     deps = [
         "//tabfm/src:classifier_and_regressor",
-        "//tabfm/src:tabfm_v1_0_0",
+        "//tabfm/src:tabfm_data_generator",
+        "//tabfm/src/jax:tabfm_v1_0_0",
+        "//tabfm/src/pytorch:tabfm_v1_0_0",
     ],
 )

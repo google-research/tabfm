@@ -29,6 +29,7 @@ Key classes:
 import collections
 import itertools
 import math
+from numbers import Integral, Real
 import random
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -72,6 +73,7 @@ from sklearn.preprocessing import QuantileTransformer
 from sklearn.preprocessing import RobustScaler
 from sklearn.preprocessing import StandardScaler
 from sklearn.utils import check_array
+from sklearn.utils._param_validation import Interval
 from sklearn.utils.multiclass import check_classification_targets
 from sklearn.utils.validation import check_is_fitted
 from sklearn.utils.validation import validate_data
@@ -90,6 +92,21 @@ jt.typed = jt.jaxtyped(typechecker=typeguard.typechecked)
 # this -- column-type detection must stay stable across ensemble seeds so the
 # feature schema doesn't change when only the model seed varies.
 _DEFAULT_RANDOM_STATE = 42
+
+# Numeric ensemble controls shared by the classifier and regressor. Zero is a
+# valid sentinel for batching, the SVD pool and the single-validation split.
+_ENSEMBLE_PARAMETER_CONSTRAINTS = {
+    "n_estimators": [Interval(Integral, 1, None, closed="left")],
+    "max_num_features": [Interval(Integral, 1, None, closed="left"), None],
+    "max_num_rows": [Interval(Integral, 1, None, closed="left"), None],
+    "batch_size": [Interval(Integral, 0, None, closed="left"), None],
+    "num_folds_for_cv": [Interval(Integral, 2, None, closed="left")],
+    "total_svd_pool": [Interval(Integral, 0, None, closed="left"), None],
+    "nnls_beta": [Interval(Real, 0, 1, closed="both")],
+    "min_rows_for_single_val_split": [
+        Interval(Integral, 0, None, closed="left")
+    ],
+}
 
 # ---------------------------------------------------------------------------
 # Preprocessing utilities
@@ -2091,9 +2108,10 @@ def _predict_step_pytorch(
   device = next(model.parameters()).device
 
   X_t = torch.from_numpy(X_batch).to(device, dtype=torch.float32)
-  y_t = torch.from_numpy(y_batch).to(device)
+  y_t = torch.from_numpy(y_batch)
   if y_t.dtype == torch.float64:
     y_t = y_t.to(torch.float32)
+  y_t = y_t.to(device)
 
   batch_size = X_batch.shape[0]
   train_size_t = torch.full(
@@ -2178,9 +2196,10 @@ def _build_context_cache_pytorch(
         Xs_split, ys_split, cat_masks_split, ds_split
     ):
       X_t = torch.from_numpy(X_batch).to(device, dtype=torch.float32)
-      y_t = torch.from_numpy(y_batch).to(device)
+      y_t = torch.from_numpy(y_batch)
       if y_t.dtype == torch.float64:
         y_t = y_t.to(torch.float32)
+      y_t = y_t.to(device)
       cat_mask_t = torch.from_numpy(cat_mask_batch).to(device)
       d_t = torch.from_numpy(ds_batch).to(device)
       _, cache = model.prefill(X_t, y_t, cat_mask=cat_mask_t, d=d_t)
@@ -2363,6 +2382,11 @@ class TabFMClassifier(ClassifierMixin, BaseEstimator):
   active_calibration_method_: Optional[str]
   ensemble_weights_: np.ndarray
   calibration_lambda: float
+
+  _parameter_constraints = {
+      **_ENSEMBLE_PARAMETER_CONSTRAINTS,
+      "calibration_lambda": [Interval(Real, 0, None, closed="left")],
+  }
 
   def __init__(
       self,
@@ -2550,6 +2574,7 @@ class TabFMClassifier(ClassifierMixin, BaseEstimator):
       ValueError
         If the number of classes exceeds the model's maximum supported classes.
     """
+    self._validate_params()
     check_classification_targets(y)
 
     # Encode class labels
@@ -2627,7 +2652,6 @@ class TabFMClassifier(ClassifierMixin, BaseEstimator):
     y_fit = None
     if needs_validation:
       oof_probs, val_idx = self._predict_oof_proba(cv=self.num_folds_for_cv)
-      val_idx = getattr(self, "oof_val_indices_", None)
       if val_idx is not None:
         oof_probs_fit = oof_probs[:, val_idx, :]
         y_orig_fit = y_orig[val_idx]
@@ -3381,6 +3405,9 @@ class TabFMClassifier(ClassifierMixin, BaseEstimator):
     Returns:
       Softmax probabilities with the same shape as ``x``.
     """
+    if temperature <= 0:
+      raise ValueError('temperature must be greater than 0')
+
     x = x / temperature
     # Subtract max for numerical stability
     x_max = np.max(x, axis=axis, keepdims=True)
@@ -3414,6 +3441,8 @@ class TabFMRegressor(RegressorMixin, BaseEstimator):
   ensemble_generator_: EnsembleGenerator
   y_oof_scaled_: np.ndarray
   ensemble_weights_: np.ndarray
+
+  _parameter_constraints = {**_ENSEMBLE_PARAMETER_CONSTRAINTS}
 
   def __init__(
       self,
@@ -3565,6 +3594,7 @@ class TabFMRegressor(RegressorMixin, BaseEstimator):
       self : TabFMRegressor
           Fitted regressor instance.
     """
+    self._validate_params()
     y_orig = np.array(y).copy()
     y = check_array(y, ensure_2d=False, dtype="numeric")
     self.X_encoder_ = TransformToNumerical(

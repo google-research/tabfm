@@ -32,7 +32,6 @@ L: Generic linear/feature dimension
 Y: Number of layers (a.k.a blocks)
 """
 
-from absl import logging
 import chex
 import math
 from math import pi
@@ -55,6 +54,7 @@ PRNGKey = jax.Array
 Float = jt.Float
 
 from . import memory_efficient_attention
+from tabfm.src import model_dimensions
 
 
 
@@ -247,9 +247,15 @@ class RotaryEmbedding(nnx.Module):
     self.interpolate_factor = interpolate_factor
     self.dtype = dtype
 
-    assert dim >=2, f'dim must be at least 2. Got {dim}'
-    # Apply theta rescaling based on NTK-aware scaling for longer sequence lengths
-    theta *= theta_rescale_factor ** (dim / (dim - 2))
+    assert dim >= 2, f'dim must be at least 2. Got {dim}'
+    if theta_rescale_factor != 1.0:
+      if dim == 2:
+        raise ValueError(
+            'theta_rescale_factor != 1.0 is not supported when dim == 2'
+            ' (NTK-aware scaling divides by dim - 2).'
+        )
+      # Apply theta rescaling based on NTK-aware scaling for longer sequences.
+      theta *= theta_rescale_factor ** (dim / (dim - 2))
 
     # Initialize frequencies based on 'freqs_for'
     if exists(custom_freqs):
@@ -2373,6 +2379,27 @@ class TabFM(nnx.Module):
       rngs: Any,
       dtype: DType = jnp.bfloat16,
   ):
+    model_dimensions.validate_positive_dimensions(
+        embed_dim=embed_dim,
+        max_classes=max_classes,
+        col_num_blocks=col_num_blocks,
+        col_nhead=col_nhead,
+        col_num_inds=col_num_inds,
+        row_num_blocks=row_num_blocks,
+        row_nhead=row_nhead,
+        row_num_cls=row_num_cls,
+        icl_num_blocks=icl_num_blocks,
+        icl_nhead=icl_nhead,
+        ff_factor=ff_factor,
+    )
+    if feature_group:
+      model_dimensions.validate_positive_dimensions(
+          feature_group_size=feature_group_size
+      )
+    if use_fourier_features:
+      model_dimensions.validate_positive_dimensions(
+          fourier_features_num_frequencies=fourier_features_num_frequencies
+      )
     super().__init__()
     self.max_classes = max_classes
     self.embed_dim = embed_dim
