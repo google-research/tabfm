@@ -163,6 +163,97 @@ class PyTorchModelTest(unittest.TestCase):
             is_classifier=is_classifier, embed_dim=32, nhead=4
         )
 
+  def test_fourier_frequencies_stay_float32_when_model_is_cast(self):
+    """Casting the model (as `load()` does) keeps the Fourier freqs float32."""
+    model = PyTorchTabFM.TabFM(
+        embed_dim=16,
+        max_classes=10,
+        col_num_blocks=1,
+        col_nhead=2,
+        col_num_inds=8,
+        row_num_blocks=1,
+        row_nhead=2,
+        row_num_cls=4,
+        icl_num_blocks=1,
+        icl_nhead=2,
+        ff_factor=2,
+        feature_group_size=3,
+        is_classifier=True,
+    )
+    cell_embedder = model.cell_embedder
+    torch.manual_seed(0)
+    freqs = torch.randn_like(cell_embedder.fourier_frequencies)
+    freqs_cat = torch.randn_like(cell_embedder.fourier_frequencies_cat)
+    cell_embedder.fourier_frequencies.copy_(freqs)
+    cell_embedder.fourier_frequencies_cat.copy_(freqs_cat)
+
+    model = model.to(torch.bfloat16)
+
+    self.assertEqual(cell_embedder.in_linear.weight.dtype, torch.bfloat16)
+    self.assertEqual(cell_embedder.fourier_frequencies.dtype, torch.float32)
+    self.assertEqual(cell_embedder.fourier_frequencies_cat.dtype, torch.float32)
+    torch.testing.assert_close(
+        cell_embedder.fourier_frequencies, freqs, rtol=0, atol=0
+    )
+    torch.testing.assert_close(
+        cell_embedder.fourier_frequencies_cat, freqs_cat, rtol=0, atol=0
+    )
+
+  def test_jax_pytorch_bfloat16_cell_embedder_parity(self):
+    """A bf16-cast PyTorch cell embedder matches the bf16 JAX one."""
+    cfg = dict(
+        embed_dim=32,
+        max_classes=4,
+        col_num_blocks=1,
+        col_nhead=4,
+        col_num_inds=16,
+        row_num_blocks=1,
+        row_nhead=4,
+        row_num_cls=4,
+        icl_num_blocks=1,
+        icl_nhead=4,
+        ff_factor=4,
+        feature_group_size=3,
+    )
+    jax_model = JaxTabFM(
+        loss="cross_entropy",
+        activation="swiglu",
+        feature_group=True,
+        y_embedding_scheme=YEmbeddingScheme.ADD_Y_TO_X_POST_EMBEDDING,
+        rngs=nnx.Rngs(42),
+        dtype=jnp.bfloat16,
+        **cfg,
+    )
+    torch_model = PyTorchTabFM.TabFM(is_classifier=True, **cfg)
+    state_dict, missing = convert(jax_params(jax_model), torch_model)
+    self.assertEqual(len(missing), 0)
+    torch_model.load_state_dict(state_dict, strict=True)
+    torch_model = torch_model.to(torch.bfloat16).eval()
+
+    rng = np.random.default_rng(0)
+    # Large feature values make the Fourier arguments large, which is where
+    # bf16-rounded frequencies diverge from the float32 JAX params.
+    x_np = (rng.normal(size=(1, 256, 10)) * 10).astype(np.float32)
+    y_np = np.zeros((1, 256), dtype=np.float32)
+    train_size_np = np.array([0], dtype=np.int32)
+
+    jax_out = jax_model.cell_embedder(
+        jnp.array(x_np).astype(jnp.bfloat16),
+        jnp.array(y_np),
+        train_size=jnp.array(train_size_np),
+    )
+    with torch.no_grad():
+      torch_out = torch_model.cell_embedder(
+          torch.from_numpy(x_np).to(torch.bfloat16),
+          torch.from_numpy(y_np),
+          torch.from_numpy(train_size_np),
+      )
+
+    diff = np.abs(
+        np.asarray(jax_out).astype(np.float32) - torch_out.float().numpy()
+    )
+    self.assertLess(np.mean(diff), 1e-3)
+
   def test_jax_pytorch_rope_dim_two_parity(self):
     """Verifies JAX RotaryEmbedding(dim=2) matches PyTorch RoPE(dim=2)."""
     jax_rope = JaxRotaryEmbedding(
