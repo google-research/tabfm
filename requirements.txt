@@ -32,7 +32,7 @@ einops==0.8.2
     # via tabfm (pyproject.toml)
 etils[epath,epy]==1.7.0
     # via orbax-checkpoint
-filelock==3.29.4
+filelock==4.3.0
     # via
     #   huggingface-hub
     #   torch
