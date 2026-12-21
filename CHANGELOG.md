@@ -28,11 +28,11 @@ To release a new version (e.g. from `1.0.0` -> `2.0.0`):
 * `TabFMDataGenerator`: synthetic tabular data generation. Samples new rows
   mimicking a reference dataset via chain-rule factorization over columns,
   with `TabFMClassifier` providing each conditional distribution. Numerical
-  columns use hierarchical quantile refinement (the fine-bin index is sampled
-  digit by digit, `n_bins ** n_levels` effective bins — 100 by default);
+  columns use up to `n_bins ** n_levels` quantile bins (a maximum of 100 by
+  default), with digit-by-digit refinement when conditioned on earlier columns;
   sampling is temperature-controlled with seeded or user-supplied column
-  orders. Repeated values (point masses) and missing values in the reference
-  data are reproduced.
+  orders. Each bin can have one repeated value as a point mass. The generator
+  samples missingness before it draws the value.
 
 ## [1.0.1] - 2026-07-09
 

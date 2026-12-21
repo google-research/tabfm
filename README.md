@@ -172,13 +172,18 @@ print("Predicted Prices:", predictions)
 
 TabFM can also act as a generative model: `TabFMDataGenerator` samples
 entirely new rows that mimic a reference dataset. It factorizes the joint
-distribution over columns with the chain rule and samples each column from a
-TabFM classifier's predictive distribution. Numerical columns are sampled at
-fine resolution via hierarchical quantile refinement (`n_bins ** n_levels`
-equal-mass bins — 100 by default, 1000 with `n_levels=3`), with the value
-drawn uniformly within the sampled bin. Values that repeat in the reference
-data (for example the zeros of a zero-inflated column) are reproduced exactly,
-and missing values are sampled at their conditional rate.
+distribution over columns with the chain rule. It samples the first
+non-constant column from its distribution in the reference data. A TabFM
+classifier conditions later non-constant columns on the earlier ones.
+
+The generator uses up to `n_bins ** n_levels` quantile bins for numerical
+sampling. The maximum is 100 with the defaults or 1000 with `n_levels=3`
+and the default `n_bins`. Each bin stores one of its most frequent values if
+that value occurs at least twice. If a sampled bin has a stored value, the
+sampler chooses it with probability equal to its share of the bin's reference
+rows. The remaining draws are uniform within the bin. The generator rounds
+integer columns after sampling. It samples whether a value is missing before
+it draws the value.
 
 ```python
 import pandas as pd
