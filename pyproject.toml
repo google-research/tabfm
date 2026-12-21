@@ -85,6 +85,11 @@ cuda = [
     "jax[cuda12]",
 ]
 
+# Google Cloud TPU support. Install together with the JAX backend.
+tpu = [
+    "jax[tpu]",
+]
+
 [tool.pyink]
 # Formatting configuration to follow Google style-guide
 line-length = 80

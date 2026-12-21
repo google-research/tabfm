@@ -26,6 +26,20 @@ cd tabfm
 pip install -e ".[jax,cuda]"
 ```
 
+**JAX (Google Cloud TPU)**
+
+On an x86-64 Linux Cloud TPU VM, install the JAX backend and the TPU extra.
+This installs the TPU runtime through JAX.
+
+```bash
+git clone https://github.com/google-research/tabfm.git
+cd tabfm
+pip install -e ".[jax,tpu]"
+python -c "import jax; print(jax.devices('tpu'))"
+```
+
+The last command verifies that JAX can access a TPU. See the [JAX TPU installation guide](https://docs.jax.dev/en/latest/installation.html#google-cloud-tpu) for platform details.
+
 **PyTorch (CPU/GPU):**
 ```bash
 git clone https://github.com/google-research/tabfm.git
