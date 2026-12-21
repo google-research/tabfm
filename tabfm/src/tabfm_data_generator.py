@@ -16,15 +16,16 @@
 
 Generates new rows that mimic a reference dataset by factorizing the joint
 distribution over columns with the chain rule,
-p(x_1, ..., x_d) = prod_j p(x_j | x_{<j}), and sampling each column in turn
-from a TabFM classifier's predictive distribution. Numerical columns reach
-fine resolution despite the model's max_classes limit via hierarchical
-quantile refinement: the column is split into n_bins ** n_levels equal-mass
-bins and the bin index is sampled digit by digit in base n_bins, with the
-already-sampled digits appended to the conditioning features. A value is then
-drawn uniformly within the sampled bin, except that a value repeated in the
-reference data is reproduced exactly with its share of the bin, so the
-per-column conditionals form a piecewise-uniform density with point masses.
+p(x_1, ..., x_d) = prod_j p(x_j | x_{<j}). The first non-constant column is
+sampled from its empirical marginal, and later non-constant columns use a
+TabFM classifier to condition on the earlier non-constant columns. For
+numerical sampling the column is split into up to n_bins ** n_levels quantile
+bins. When conditioning, the bin index is sampled digit by digit in base
+n_bins, with the already-sampled digits appended to the conditioning features.
+A bin stores one of its most frequent values if that value occurs at least
+twice. If a sampled bin has a stored value, the sampler chooses it with
+probability equal to its share of the bin's reference rows. The remaining
+draws are uniform within the bin. Integer columns are rounded after sampling.
 Missing values are sampled as a per-row presence flag before the value itself.
 Only the classification model is used; the regression head emits a point
 estimate and is never needed here.
@@ -82,7 +83,7 @@ def sample_rows(
 def quantile_edges(
     values: jt.Float[np.ndarray, "N"], n_bins: int
 ) -> jt.Float[np.ndarray, "E"]:
-  """Equal-mass bin edges; duplicate quantiles collapse for skewed data."""
+  """Quantile bin edges with duplicate edges removed."""
   qs = np.linspace(0.0, 1.0, n_bins + 1)
   return np.unique(np.quantile(values, qs))
 
@@ -219,7 +220,7 @@ class TabFMDataGenerator:
       n_bins: Classes per refinement level for numerical columns, at least 2
         and capped at the model's ``max_classes``.
       n_levels: Number of refinement levels (at least 1). Numerical columns
-        use up to ``n_bins ** n_levels`` equal-mass quantile bins.
+        use up to ``n_bins ** n_levels`` quantile bins.
       n_estimators: Ensemble members per internal classifier (at least 1).
       random_state: Seed for column-order and sampling randomness.
     """
