@@ -202,7 +202,8 @@ class CategoricalOrdinalEncoder(BaseEstimator, TransformerMixin):
         # (classes ordered ascending / alphabetically).
         uniques = sorted(uniques)
 
-      self.categories_.append(np.array(uniques))
+      # Inferring a new dtype can turn 1 and "1" into the same string key.
+      self.categories_.append(np.array(uniques, dtype=col.dtype))
 
     return self
 
