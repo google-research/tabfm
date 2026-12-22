@@ -1376,6 +1376,16 @@ class DatetimeDetectionTest(absltest.TestCase):
 
 class CategoricalOrdinalEncoderTest(absltest.TestCase):
 
+  def test_numeric_and_string_categories_remain_distinct(self):
+    X = pd.DataFrame({"code": [1, "1", 1]})
+    for mode in ("appearance", "frequency"):
+      with self.subTest(mode=mode):
+        encoder = CategoricalOrdinalEncoder(mode=mode)
+        encoded = encoder.fit_transform(X)
+
+        np.testing.assert_array_equal(encoded[:, 0], [0, 1, 0])
+        np.testing.assert_array_equal(encoder.inverse_transform(encoded), X)
+
   def test_missing_and_unknown_values_are_encoded_separately(self):
     encoder = CategoricalOrdinalEncoder(
         unknown_value=-1, encoded_missing_value=-99
