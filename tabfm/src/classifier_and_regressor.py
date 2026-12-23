@@ -76,6 +76,7 @@ from sklearn.utils import check_array
 from sklearn.utils._param_validation import Interval
 from sklearn.utils.multiclass import check_classification_targets
 from sklearn.utils.validation import check_is_fitted
+from sklearn.utils.validation import column_or_1d
 from sklearn.utils.validation import validate_data
 
 import jaxtyping as jt
@@ -2575,15 +2576,14 @@ class TabFMClassifier(ClassifierMixin, BaseEstimator):
         If the number of classes exceeds the model's maximum supported classes.
     """
     self._validate_params()
+    y = column_or_1d(y)
     check_classification_targets(y)
 
     # Encode class labels
     self.y_encoder_ = CategoricalOrdinalEncoder(
         dtype=np.int64, mode="alphabetical"
     )
-    # Reshape for CategoricalOrdinalEncoder
-    y_2d = y.reshape(-1, 1) if isinstance(y, np.ndarray) else np.array(y).reshape(-1, 1)
-    y_encoded = self.y_encoder_.fit_transform(y_2d)
+    y_encoded = self.y_encoder_.fit_transform(y.reshape(-1, 1))
     y = y_encoded.flatten()
 
     # CategoricalOrdinalEncoder stores categories in a list of arrays
@@ -3595,8 +3595,7 @@ class TabFMRegressor(RegressorMixin, BaseEstimator):
           Fitted regressor instance.
     """
     self._validate_params()
-    y_orig = np.array(y).copy()
-    y = check_array(y, ensure_2d=False, dtype="numeric")
+    y_orig = column_or_1d(check_array(y, ensure_2d=False, dtype="numeric"))
     self.X_encoder_ = TransformToNumerical(
         verbose=self.verbose, cat_encoder_mode=self.cat_encoder_mode
     )
@@ -3613,7 +3612,7 @@ class TabFMRegressor(RegressorMixin, BaseEstimator):
     # sklearn.set_config(transform_output="pandas"): otherwise fit_transform
     # returns a DataFrame, which has no .flatten().
     self.y_scaler_.set_output(transform="default")
-    y = self.y_scaler_.fit_transform(y.reshape(-1, 1)).flatten()
+    y = self.y_scaler_.fit_transform(y_orig.reshape(-1, 1)).flatten()
 
     is_sampling = (
         self.max_num_rows is not None and self.max_num_rows < X.shape[0]

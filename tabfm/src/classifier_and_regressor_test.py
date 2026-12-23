@@ -1463,6 +1463,32 @@ class ColumnNameRobustnessTest(absltest.TestCase):
     self.assertEqual(out.shape, (4, 5))  # unix-ns + 4 derived features
 
 
+class SingleTargetTest(absltest.TestCase):
+
+  def test_multiple_targets_cannot_be_flattened_into_samples(self):
+    X = np.arange(24, dtype=float).reshape(12, 2)
+    # Flattening these six rows would silently match the twelve rows of X.
+    y = np.tile([[0, 1], [1, 0]], (3, 1))
+    for estimator_cls in (TabFMClassifier, TabFMRegressor):
+      with self.subTest(estimator=estimator_cls.__name__):
+        estimator = estimator_cls(
+            model=mock.Mock(max_classes=10), n_estimators=2
+        )
+        with self.assertRaisesRegex(ValueError, "1d array"):
+          estimator.fit(X, y)
+
+  def test_single_column_dataframe_is_accepted(self):
+    X = np.arange(24, dtype=float).reshape(12, 2)
+    y = pd.DataFrame({"target": [0, 1] * 6})
+    for estimator_cls in (TabFMClassifier, TabFMRegressor):
+      with self.subTest(estimator=estimator_cls.__name__):
+        estimator = estimator_cls(
+            model=mock.Mock(max_classes=10), n_estimators=2
+        )
+        estimator.fit(X, y)
+        self.assertEqual(estimator.ensemble_generator_.y_.shape, (12,))
+
+
 class GlobalPandasOutputTest(absltest.TestCase):
   """Fit must ignore a user's global transform_output="pandas" config."""
 
