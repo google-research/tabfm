@@ -113,7 +113,8 @@ def _summarize_chunk(
     key: An array of shape `[batch, kv_length, heads, qk_depth_per_head]`.
     value: An array of shape `[batch, kv_length, heads, v_depth_per_head]`.
     current_summary: The partially summarized queries so far, before adding the
-      summarization of this kv chunk.
+      summarization of this kv chunk. The new summary has the same dtype, which
+      may be wider than the dtype of the other inputs.
     bias: bias for the attention weights. This should be broadcastable to the
       shape `[batch, heads, queries_per_head, q_length, kv_length]` This can be
       used for incorporating causal masks, padding masks, proximity bias, etc.
@@ -128,12 +129,16 @@ def _summarize_chunk(
   batch, q_len, q_heads, queries_per_head, q_feat = query.shape
   del q_feat
   _, kv_len, _, v_feat = value.shape
-  ref_dtype = value.dtype  # Align dtype to `carry` in jax.lax.cond.
 
   (numerator, denominator, max_so_far) = current_summary
+  summary_dtype = numerator.dtype  # Align dtype to `carry` in jax.lax.cond.
 
   attn_weights = jnp.einsum(
-      'bqhnd,bkhd->bqhnk', query, key, precision=precision
+      'bqhnd,bkhd->bqhnk',
+      query,
+      key,
+      precision=precision,
+      preferred_element_type=summary_dtype,
   )
 
   if bias is not None:
@@ -169,7 +174,11 @@ def _summarize_chunk(
 
   numerator = numerator * correction[:, :, :, :, jnp.newaxis]
   numerator = numerator + jnp.einsum(
-      'bqhnv,bvhf->bqhnf', corrected_weights, value, precision=precision
+      'bqhnv,bvhf->bqhnf',
+      corrected_weights.astype(value.dtype),
+      value,
+      precision=precision,
+      preferred_element_type=summary_dtype,
   )
 
   assert denominator.shape == (batch, q_len, q_heads, queries_per_head)
@@ -177,9 +186,9 @@ def _summarize_chunk(
   denominator = denominator + corrected_weights.sum(axis=-1)
 
   return _AttentionSummary(
-      numerator.astype(ref_dtype),
-      denominator.astype(ref_dtype),
-      max_so_far.astype(ref_dtype),
+      numerator.astype(summary_dtype),
+      denominator.astype(summary_dtype),
+      max_so_far.astype(summary_dtype),
   )
 
 
@@ -216,6 +225,12 @@ def _memory_efficient_attention(
   key = jnp.moveaxis(key, 1, 0)
   value = jnp.moveaxis(value, 1, 0)
 
+  # Compute the softmax in (at least) float32, as jax.nn.dot_product_attention
+  # does. Its sums run over all key chunks and need the precision: in bfloat16,
+  # 2**15 + 128 rounds back to 2**15, so the denominator would stop growing after
+  # 2**15 equally weighted keys.
+  summary_dtype = jnp.promote_types(dtype, jnp.float32)
+
   # The zero_chunk is the output of _summarize_chunk when the inputs are zeros.
   # We define the zero_chunk outside of the loops to prevent the compiler from
   # re-creating these arrays in every loop iteration.
@@ -223,16 +238,18 @@ def _memory_efficient_attention(
       # numerator
       jnp.zeros(
           (batch, query_chunk_size, heads, queries_per_head, v_features),
-          dtype=dtype,
+          dtype=summary_dtype,
       ),
       # denominator
       jnp.zeros(
-          (batch, query_chunk_size, heads, queries_per_head), dtype=dtype
+          (batch, query_chunk_size, heads, queries_per_head),
+          dtype=summary_dtype,
       ),
       # max_so_far
       (-jnp.inf)
       * jnp.ones(
-          (batch, query_chunk_size, heads, queries_per_head), dtype=dtype
+          (batch, query_chunk_size, heads, queries_per_head),
+          dtype=summary_dtype,
       ),
   )
 
@@ -277,7 +294,7 @@ def _memory_efficient_attention(
     if use_extra_logit:
       denominator += jnp.exp(-max_so_far)
 
-    return numerator / denominator[:, :, :, :, jnp.newaxis]
+    return (numerator / denominator[:, :, :, :, jnp.newaxis]).astype(dtype)
 
   res = lax.map(_query_chunk_attention, xs=(query, jnp.arange(0, num_q_chunks)))
 

@@ -167,6 +167,26 @@ class MemoryEfficientAttentionTest(absltest.TestCase):
     bias = jnp.full((_BATCH, 1, q_len, 1), 1e38, jnp.float32)
     self._assert_flash_matches_reference(q_len, kv_len, bias, chunk_size=128)
 
+  def test_bfloat16_sums_over_many_keys(self):
+    # The softmax sums run over all key chunks. Kept in bfloat16, they stop
+    # growing at 2**15 (2**15 + 128 rounds back to 2**15), so averaging twice as
+    # many equally weighted keys returned twice the mean.
+    q_len, kv_len = 4, 2**16
+    _, key, value = self._random_qkv(q_len, kv_len)
+    query = jnp.zeros((_BATCH, q_len, _HEADS, _DIM), jnp.bfloat16)
+    key = key.astype(jnp.bfloat16)
+    value = (value + 1.0).astype(jnp.bfloat16)
+
+    actual = _flash_attention(query, key, value, None, chunk_size=128)
+
+    self.assertEqual(actual.dtype, jnp.bfloat16)
+    expected = jnp.mean(value.astype(jnp.float32), axis=1, keepdims=True)
+    np.testing.assert_allclose(
+        np.asarray(actual.astype(jnp.float32)),
+        np.broadcast_to(np.asarray(expected), actual.shape),
+        rtol=0.01,
+    )
+
 
 if __name__ == "__main__":
   absltest.main()
